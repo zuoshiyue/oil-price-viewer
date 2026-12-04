@@ -5,10 +5,13 @@ import {
   selectRange,
   sliceSeries,
   buildSmoothPath,
+  buildStepPath,
+  summarizeSeries,
   currentPrice,
   latestAdjustment,
   formatPrice,
   formatDelta,
+  formatPercent,
   deltaClass,
   isStale,
   hasAdjustmentInRange,
@@ -215,4 +218,88 @@ test('nearestByX 返回距离最近的数据点', () => {
 
 test('nearestByX 空数组返回 null', () => {
   assert.equal(nearestByX([], 10), null);
+});
+
+/* ============================================================
+   阶梯线：油价在调价日跳变、期间保持不变（spec §9.2）
+   ============================================================ */
+
+test('buildStepPath 先水平再垂直，不画中间价', () => {
+  const points = [['2026-01-05', 8.0], ['2026-01-15', 8.5]];
+  const x = (d) => (d === '2026-01-05' ? 10 : 100);
+  const y = (v) => 100 - v * 10; // 8.0 → 20，8.5 → 15
+  assert.equal(buildStepPath(points, x, y), 'M10 20 H100 V15');
+});
+
+test('buildStepPath 不含任何曲线命令（不能退化成平滑插值）', () => {
+  const points = [['2026-01-05', 8.0], ['2026-01-15', 8.5], ['2026-01-25', 8.1]];
+  const path = buildStepPath(points, (d) => Number(d.slice(-2)), (v) => v);
+  assert.ok(!/[CQAS]/.test(path), `阶梯线里不该有曲线命令：${path}`);
+});
+
+test('buildStepPath 末段可延伸到 endX（表示"当前价保持到此刻"）', () => {
+  const points = [['2026-01-05', 8.0], ['2026-01-15', 8.5]];
+  const x = (d) => (d === '2026-01-05' ? 10 : 100);
+  const y = (v) => 100 - v * 10;
+  assert.equal(buildStepPath(points, x, y, 160), 'M10 20 H100 V15 H160');
+});
+
+test('buildStepPath endX 不在最后一点右侧时不额外延伸', () => {
+  const points = [['2026-01-05', 8.0], ['2026-01-15', 8.5]];
+  const x = (d) => (d === '2026-01-05' ? 10 : 100);
+  const y = (v) => 100 - v * 10;
+  assert.equal(buildStepPath(points, x, y, 50), 'M10 20 H100 V15');
+});
+
+test('buildStepPath 空值处断开成新的一段', () => {
+  const points = [['2026-01-05', 8.0], ['2026-01-15', null], ['2026-01-25', 8.5]];
+  const path = buildStepPath(points, (d) => Number(d.slice(-2)), (v) => v);
+  assert.equal((path.match(/M/g) ?? []).length, 2);
+  assert.ok(!path.includes('NaN'));
+});
+
+test('buildStepPath 全部为空值时返回空串', () => {
+  assert.equal(buildStepPath([['2026-01-05', null]], () => 1, (v) => v), '');
+});
+
+test('buildStepPath 单点只有 M 命令', () => {
+  assert.equal(buildStepPath([['2026-01-05', 8.0]], () => 5, (v) => v), 'M5 8');
+});
+
+/* ============================================================
+   区间统计
+   ============================================================ */
+
+test('summarizeSeries 统计首尾、涨跌、最高、最低与点数', () => {
+  const stats = summarizeSeries([
+    ['2026-01-05', 8.0],
+    ['2026-01-15', 8.5],
+    ['2026-01-25', 8.1],
+  ]);
+  assert.equal(stats.count, 3);
+  assert.deepEqual(stats.high, { date: '2026-01-15', value: 8.5 });
+  assert.deepEqual(stats.low, { date: '2026-01-05', value: 8.0 });
+  assert.ok(Math.abs(stats.change - 0.1) < 1e-9);
+  assert.ok(Math.abs(stats.changePercent - 0.0125) < 1e-9);
+});
+
+test('summarizeSeries 跳过空值', () => {
+  const stats = summarizeSeries([['2026-01-05', null], ['2026-01-15', 8.5]]);
+  assert.equal(stats.count, 1);
+  assert.equal(stats.change, null, '只有一个有效点时没有涨跌');
+});
+
+test('summarizeSeries 全部为空值时返回 null', () => {
+  assert.equal(summarizeSeries([['2026-01-05', null]]), null);
+  assert.equal(summarizeSeries([]), null);
+});
+
+test('formatPercent 把比率格式化成带符号的百分比', () => {
+  assert.equal(formatPercent(0.0256), '+2.56%');
+  assert.equal(formatPercent(-0.0973), '-9.73%');
+  assert.equal(formatPercent(0), '0.00%');
+});
+
+test('formatPercent 空值显示破折号', () => {
+  assert.equal(formatPercent(null), '—');
 });

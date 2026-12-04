@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { niceTicks, buildScales, buildChartModel, renderChart } from './chart.js';
+import { niceTicks, buildScales, buildChartModel, renderChart, axisLabelBudget } from './chart.js';
 
 const POINTS = [
   ['2026-01-05', 8.2],
@@ -143,4 +143,134 @@ test('buildChartModel 有叠加序列时产出右轴标签与叠加路径', () =
 
 test('buildChartModel 序列缺 values 时不抛错（形状不一致时不能整页崩掉）', () => {
   assert.doesNotThrow(() => buildChartModel({ series: [{ grade: 'p92' }], width: 400, height: 240 }));
+});
+
+/* ============================================================
+   x 轴标签预算与阶梯线
+   ============================================================ */
+
+const MONTH_STEPS = Array.from({ length: 13 }, (_, i) => [
+  new Date(Date.UTC(2026, 0, 1 + i * 10)).toISOString().slice(0, 10),
+  8 + i * 0.01,
+]);
+
+test('axisLabelBudget 画布越窄标签越少', () => {
+  assert.ok(axisLabelBudget(320) < axisLabelBudget(1000));
+});
+
+test('axisLabelBudget 非法宽度退回最小值', () => {
+  assert.equal(axisLabelBudget(0), 3);
+  assert.equal(axisLabelBudget(NaN), 3);
+  assert.equal(axisLabelBudget(-10), 3);
+});
+
+test('axisLabelBudget 常见宽度落在合理区间', () => {
+  assert.equal(axisLabelBudget(375), 4);
+  assert.equal(axisLabelBudget(640), 5);
+  assert.equal(axisLabelBudget(1200), 6);
+});
+
+test('buildChartModel 的油价曲线是阶梯线而不是平滑曲线', () => {
+  const model = buildChartModel({ series: [{ grade: 'p92', values: POINTS }], width: 400, height: 240 });
+  assert.ok(!/[CQAS]/.test(model.paths[0].d), `油价曲线不该用曲线命令：${model.paths[0].d}`);
+  assert.ok(model.paths[0].d.includes('H') && model.paths[0].d.includes('V'));
+});
+
+test('buildChartModel 的 x 标签均分取点，首尾都保留', () => {
+  const model = buildChartModel({
+    series: [{ grade: 'p92', values: MONTH_STEPS }],
+    width: 1200,
+    height: 240,
+    maxLabels: 6,
+  });
+  assert.equal(model.xLabels.length, 6);
+  assert.equal(model.xLabels[0].text, '26/01/01');
+  assert.equal(model.xLabels[5].text, '26/05/01');
+});
+
+test('buildChartModel 的 x 标签互不压字（均分取点而非固定步长）', () => {
+  const model = buildChartModel({
+    series: [{ grade: 'p92', values: MONTH_STEPS }],
+    width: 1200,
+    height: 240,
+    maxLabels: 6,
+  });
+  const xs = model.xLabels.map((label) => label.x);
+  const gaps = xs.slice(1).map((x, i) => x - xs[i]);
+  const minGap = Math.min(...gaps);
+  const maxGap = Math.max(...gaps);
+  // '26/01/01' 这类 8 字符日期在 11px 字号下约 46px 宽，留足余量取 80px
+  assert.ok(minGap >= 80, `相邻标签只差 ${minGap.toFixed(1)}px，会压字`);
+  assert.ok(maxGap / minGap <= 1.6, `标签间距不均：${gaps.join(',')}`);
+});
+
+test('buildChartModel 的 x 标签数量随 maxLabels 变化', () => {
+  const narrow = buildChartModel({ series: [{ grade: 'p92', values: MONTH_STEPS }], width: 320, height: 240, maxLabels: 3 });
+  const wide = buildChartModel({ series: [{ grade: 'p92', values: MONTH_STEPS }], width: 1200, height: 240, maxLabels: 6 });
+  assert.equal(narrow.xLabels.length, 3);
+  assert.equal(wide.xLabels.length, 6);
+});
+
+test('buildChartModel 的叠加线不会画到绘图区外', () => {
+  const overlay = [
+    ['2026-01-05', 90.1],
+    ['2026-01-15', 89.5],
+    ['2026-01-25', 91.2],
+    ['2026-02-04', 92.0],
+  ];
+  const model = buildChartModel({
+    series: [{ grade: 'p92', values: POINTS }],
+    overlay,
+    width: 400,
+    height: 240,
+  });
+  for (const marker of model.overlayMarkers) {
+    assert.ok(
+      marker.x >= model.plot.left - 0.01 && marker.x <= model.plot.right + 0.01,
+      `叠加点越界：${marker.date} x=${marker.x}`,
+    );
+  }
+});
+
+test('buildChartModel 的叠加线覆盖到它自己的最后一天（轴按并集取域）', () => {
+  const overlay = [['2026-01-05', 90.1], ['2026-02-04', 92.0]];
+  const model = buildChartModel({
+    series: [{ grade: 'p92', values: POINTS }],
+    overlay,
+    width: 400,
+    height: 240,
+  });
+  const last = model.overlayMarkers.at(-1);
+  assert.equal(last.date, '2026-02-04');
+  assert.ok(Math.abs(last.x - model.plot.right) < 0.01, '叠加线最后一天应落在绘图区右边缘');
+});
+
+test('buildChartModel 产出 overlayMarkers 供 tooltip 读数', () => {
+  const overlay = [['2026-01-05', 90.1], ['2026-01-15', 89.5]];
+  const model = buildChartModel({
+    series: [{ grade: 'p92', values: POINTS }],
+    overlay,
+    width: 400,
+    height: 240,
+  });
+  assert.equal(model.overlayMarkers.length, 2);
+  assert.ok(model.overlayMarkers.every((m) => Number.isFinite(m.x) && Number.isFinite(m.y)));
+});
+
+test('buildChartModel 没有叠加时 overlayMarkers 为空', () => {
+  const model = buildChartModel({ series: [{ grade: 'p92', values: POINTS }], width: 400, height: 240 });
+  assert.deepEqual(model.overlayMarkers, []);
+});
+
+test('buildChartModel 的日期轴包含叠加线的日期（十字线能逐日浏览）', () => {
+  const overlay = [['2026-01-05', 90.1], ['2026-01-15', 89.5], ['2026-01-25', 91.2]];
+  const model = buildChartModel({
+    series: [{ grade: 'p92', values: POINTS }],
+    overlay,
+    width: 400,
+    height: 240,
+  });
+  const dates = model.dateAxis.map((entry) => entry.date);
+  assert.ok(dates.includes('2026-01-15'));
+  assert.deepEqual(dates, [...dates].sort(), '日期轴必须升序');
 });

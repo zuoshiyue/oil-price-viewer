@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { deriveView, applyLiveUpdate, matchRegionName } from './app.js';
+import { deriveView, applyLiveUpdate, matchRegionName, buildTooltipRows } from './app.js';
 import { buildScales } from './chart.js';
 
 const DATES = ['2026-10-16', '2026-10-30', '2026-11-13'];
@@ -194,4 +194,36 @@ test('matchRegionName: 无匹配时返回 null', () => {
 
 test('matchRegionName: 中文输入直接匹配', () => {
   assert.equal(matchRegionName('北京市', ['北京市', '浙江省']), '北京市');
+});
+
+test('buildTooltipRows 带叠加时补一行 Brent 报价', () => {
+  const paths = [{
+    grade: 'p92',
+    markers: [
+      { date: '2026-11-13', value: 8.42 },
+      { date: '2026-11-27', value: 8.07 },
+    ],
+  }];
+  const overlay = [
+    { date: '2026-11-13', value: 89.8 },
+    { date: '2026-11-20', value: 90.4 },
+  ];
+  const rows = buildTooltipRows(paths, '2026-11-20', overlay);
+  const brent = rows.find((row) => row.id === 'brent');
+  assert.ok(brent, 'tooltip 里应有 Brent 一行');
+  assert.equal(brent.value, 90.4);
+  assert.match(brent.label, /美元\/桶/);
+});
+
+test('buildTooltipRows 没有叠加数据时不加 Brent 行', () => {
+  const paths = [{ grade: 'p92', markers: [{ date: '2026-11-13', value: 8.42 }] }];
+  const rows = buildTooltipRows(paths, '2026-11-13');
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].id, 'p92');
+});
+
+test('buildTooltipRows 叠加日期早于所有报价时不加 Brent 行', () => {
+  const paths = [{ grade: 'p92', markers: [{ date: '2026-11-13', value: 8.42 }] }];
+  const rows = buildTooltipRows(paths, '2026-11-10', [{ date: '2026-11-13', value: 89.8 }]);
+  assert.equal(rows.filter((row) => row.id === 'brent').length, 0);
 });

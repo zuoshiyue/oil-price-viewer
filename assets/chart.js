@@ -3,7 +3,7 @@
  * 几何计算是纯函数（可在 node 里测），DOM 部分在浏览器里跑。
  */
 
-import { parseDateOnly, buildSmoothPath } from './logic.js?v=20261126.6';
+import { parseDateOnly, buildSmoothPath, buildStepPath } from './logic.js?v=20261205.1';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -103,7 +103,13 @@ export function buildScales({ series = [], points = null, overlay = null, width,
   plot.height = Math.max(1, plot.bottom - plot.top);
 
   const allPoints = normalizedSeries.flatMap((entry) => entry.values ?? []);
-  const times = allPoints.map(([date]) => parseDateOnly(date).getTime());
+  // 时间轴按「调价窗口 + Brent 日线」的并集取域：
+  // Brent 是日线、跨度比调价窗口长；只按调价窗口取域会把叠加线画到绘图区外被裁掉，
+  // 而且"当前价保持到最新"这件事在图上就看不出来了。
+  const times = [
+    ...allPoints.map(([date]) => parseDateOnly(date).getTime()),
+    ...(overlay ?? []).map(([date]) => parseDateOnly(date).getTime()),
+  ];
   const tMin = times.length ? Math.min(...times) : 0;
   const tMax = times.length ? Math.max(...times) : 1;
 
@@ -159,21 +165,46 @@ function cssVar(name, fallback) {
   return value || fallback;
 }
 
-/** x 轴标签抽稀：最多 maxLabels 个。 */
+/**
+ * x 轴标签抽稀：最多 maxLabels 个。
+ *
+ * **均分**而不是按固定步长取点：步长取整会让末尾标签和前一个挨得很近，
+ * 窄屏上两个日期直接压在一起。
+ */
 function pickLabelIndices(count, maxLabels) {
   if (count <= maxLabels) return Array.from({ length: count }, (_, i) => i);
-  const step = Math.ceil(count / maxLabels);
   const indices = [];
-  for (let i = 0; i < count; i += step) indices.push(i);
-  if (indices[indices.length - 1] !== count - 1) indices.push(count - 1);
+  const step = (count - 1) / (maxLabels - 1);
+  for (let i = 0; i < maxLabels; i += 1) indices.push(Math.round(i * step));
   return indices;
+}
+
+/**
+ * x 轴标签预算：画布越窄，能放下的标签越少。
+ *
+ * 375px 手机上画布只有 ~320px，固定 6 个 "26/11/03" 这样的标签会互相压字。
+ * 纯函数，便于在 node 里测。
+ */
+export function axisLabelBudget(width) {
+  if (!Number.isFinite(width) || width <= 0) return 3;
+  if (width < 300) return 3;
+  if (width < 470) return 4;
+  if (width < 700) return 5;
+  return 6;
 }
 
 /**
  * 生成图表绘制模型（纯函数，不碰 DOM，可在 node 里测）。
  * renderChart 只是把这份模型画到 SVG 上。
  */
-export function buildChartModel({ series = [], points = null, overlay = null, width = 320, height = 260 } = {}) {
+export function buildChartModel({
+  series = [],
+  points = null,
+  overlay = null,
+  width = 320,
+  height = 260,
+  maxLabels = 6,
+} = {}) {
   const normalizedSeries = series.length
     ? series
     : points
@@ -185,16 +216,28 @@ export function buildChartModel({ series = [], points = null, overlay = null, wi
 
   const paths = normalizedSeries.map((entry) => ({
     grade: entry.grade,
-    d: buildSmoothPath(entry.values ?? [], scales.x, scales.y),
+    // 油价是阶梯式的：两次调价之间价格不变，用阶梯线才诚实
+    d: buildStepPath(entry.values ?? [], scales.x, scales.y, plot.right),
     markers: (entry.values ?? [])
       .filter(([, value]) => value !== null && value !== undefined && Number.isFinite(value))
       .map(([date, value]) => ({ date, value, x: scales.x(date), y: scales.y(value) })),
   }));
 
-  const allPoints = normalizedSeries[0]?.values ?? [];
-  const xLabels = pickLabelIndices(allPoints.length, 6).map((index) => {
-    const [date] = allPoints[index];
-    return { x: scales.x(date), text: date.slice(2).replace(/-/g, '/') };
+  // 日期轴与 x 轴标签都取「调价窗口 + Brent 日线」的并集：
+  // 标签铺满整条时间轴（而不是只标在调价窗口上），十字线与键盘也能逐日浏览。
+  const unionDates = [...new Set([
+    ...normalizedSeries.flatMap((entry) => (entry.values ?? [])
+      .filter(([, value]) => value !== null && value !== undefined && Number.isFinite(value))
+      .map(([date]) => date)),
+    ...(overlay ?? []).map(([date]) => date),
+  ])].sort();
+
+  const xLabels = pickLabelIndices(unionDates.length, Math.max(2, maxLabels)).map((index) => {
+    const date = unionDates[index];
+    const x = scales.x(date);
+    // 首尾标签改成靠边对齐：居中的话会探进左侧 y 轴刻度或右侧右轴刻度的地盘
+    const anchor = x <= plot.left + 26 ? 'start' : x >= plot.right - 26 ? 'end' : 'middle';
+    return { x, text: date.slice(2).replace(/-/g, '/'), anchor };
   });
 
   const yLabels = ticks.map((tick) => ({ y: scales.y(tick), text: tick.toFixed(2) }));
@@ -205,7 +248,19 @@ export function buildChartModel({ series = [], points = null, overlay = null, wi
     overlayPath = buildSmoothPath(overlay, scales.x, scales.y2);
   }
 
-  return { scales, plot, paths, xLabels, yLabels, rightLabels, overlayPath };
+  // 日期轴：供十字线与键盘逐日浏览
+  const dateAxis = unionDates.map((date) => ({ date, x: scales.x(date) }));
+
+  // Brent 叠加的点：tooltip 要能报出当天的美元/桶报价
+  const overlayMarkers = (overlay && scales.y2)
+    ? overlay
+      .filter(([, value]) => value !== null && value !== undefined && Number.isFinite(value))
+      .map(([date, value]) => ({ date, value, x: scales.x(date), y: scales.y2(value) }))
+    : [];
+
+  // width / height 必须随模型一起返回：十字线要用 model.width / rect.width 换算缩放，
+  // 缺了它算出来是 NaN，命中判断会静默失效。
+  return { scales, plot, paths, xLabels, yLabels, rightLabels, overlayPath, overlayMarkers, dateAxis, width, height };
 }
 
 /**
@@ -217,7 +272,8 @@ export function renderChart(svg, options = {}) {
   if (typeof document === 'undefined' || !svg || typeof svg.replaceChildren !== 'function') return;
 
   const { width = 320, height = 260 } = options;
-  const model = buildChartModel(options);
+  // x 轴标签数量随宽度自适应：固定 6 个在 375px 上会互相压字
+  const model = buildChartModel({ ...options, maxLabels: axisLabelBudget(width) });
   const { plot, scales } = model;
 
   svg.replaceChildren();
@@ -281,7 +337,7 @@ export function renderChart(svg, options = {}) {
   // x 轴刻度
   for (const label of model.xLabels) {
     const text = el('text', {
-      x: label.x, y: plot.bottom + 16, 'text-anchor': 'middle', 'font-size': 11,
+      x: label.x, y: plot.bottom + 16, 'text-anchor': label.anchor ?? 'middle', 'font-size': 11,
     });
     paint(text, { fill: fgMuted });
     text.textContent = label.text;

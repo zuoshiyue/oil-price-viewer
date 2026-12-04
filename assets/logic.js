@@ -113,6 +113,84 @@ export function buildSmoothPath(points, x, y) {
   return parts.join(' ');
 }
 
+/**
+ * 阶梯线路径（step-after）：先水平延伸到本次的 x，再垂直跳到新价。
+ *
+ * **国内零售价在调价日跳变、期间保持不变**，用阶梯线才是诚实的画法 ——
+ * 平滑插值会在两次调价之间画出不存在的中间价，看起来像"一直在跌"。
+ * （spec §9.2 的明确要求；旧实现用的是平滑曲线。）
+ *
+ * endX：最后一段延伸到该 x，表示"当前价一直保持到此刻"。
+ */
+export function buildStepPath(points, x, y, endX = null) {
+  const segments = [];
+  let current = null;
+  for (const [date, value] of points) {
+    if (value === null || value === undefined || !Number.isFinite(value)) {
+      current = null;
+      continue;
+    }
+    const point = [x(date), y(value)];
+    if (current === null) {
+      current = [point];
+      segments.push(current);
+    } else {
+      current.push(point);
+    }
+  }
+
+  const round = (n) => Math.round(n * 100) / 100;
+  const parts = [];
+  for (let s = 0; s < segments.length; s += 1) {
+    const segment = segments[s];
+    if (!segment.length) continue;
+    const first = segment[0];
+    parts.push(`M${round(first[0])} ${round(first[1])}`);
+    for (let i = 1; i < segment.length; i += 1) {
+      const cur = segment[i];
+      parts.push(`H${round(cur[0])}`);
+      parts.push(`V${round(cur[1])}`);
+    }
+    if (endX !== null && s === segments.length - 1) {
+      const last = segment[segment.length - 1];
+      if (endX > last[0]) parts.push(`H${round(endX)}`);
+    }
+  }
+  return parts.join(' ');
+}
+
+/**
+ * 区间统计：首尾、涨跌、最高、最低、点数。
+ * points 形如 [[date, value], ...]，空值跳过；一个有效点都没有时返回 null。
+ */
+export function summarizeSeries(points) {
+  const valid = (points ?? []).filter(([, value]) => Number.isFinite(value));
+  if (valid.length === 0) return null;
+
+  let high = valid[0];
+  let low = valid[0];
+  for (const point of valid) {
+    if (point[1] > high[1]) high = point;
+    if (point[1] < low[1]) low = point;
+  }
+
+  const first = valid[0];
+  const last = valid[valid.length - 1];
+  const hasRange = valid.length > 1;
+  const change = hasRange ? last[1] - first[1] : null;
+  const changePercent = hasRange && first[1] !== 0 ? change / first[1] : null;
+
+  return {
+    first,
+    last,
+    high: { date: high[0], value: high[1] },
+    low: { date: low[0], value: low[1] },
+    change,
+    changePercent,
+    count: valid.length,
+  };
+}
+
 /** 当前价：最后一个有效值。 */
 export function currentPrice(prices) {
   if (!Array.isArray(prices)) return null;
@@ -148,6 +226,17 @@ export function formatDelta(value) {
   if (value > 0) return `↑${value.toFixed(2)}`;
   if (value < 0) return `↓${Math.abs(value).toFixed(2)}`;
   return '持平';
+}
+
+/**
+ * 涨跌幅格式化。ratio 是**比率**（0.0256 = 2.56%），展示时 ×100。
+ * 正数带 + 号；空值显示破折号。
+ */
+export function formatPercent(ratio, digits = 2) {
+  if (ratio === null || ratio === undefined || !Number.isFinite(ratio)) return '—';
+  const percent = ratio * 100;
+  const sign = percent > 0 ? '+' : '';
+  return `${sign}${percent.toFixed(digits)}%`;
 }
 
 /** 涨跌对应的语义类名。 */
