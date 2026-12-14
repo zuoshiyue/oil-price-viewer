@@ -30,7 +30,10 @@
 
 ## 数据更新机制
 
-- **GitHub Actions 每 2 小时**（cron `20 */2 * * *`，UTC）抓取上游 → 校验 → 合并历史 → 提交 `data/oil-prices.json` → 自动部署 Pages
+- **常驻调度每 15 分钟**抓一次上游 → 校验 → 合并历史 → 提交 `data/oil-prices.json` → 自动部署 Pages
+  - `.github/workflows/keepalive.yml` 维持这条节奏：它在运行期间用 `workflow_dispatch` 接力唤醒自己，单次最长 5.5 小时、连续维持 20 小时
+  - `schedule`（cron `7 */5 * * *`）只负责把链路重新点着 —— GitHub 的定时调度器对这个账号实测只有约 1.7 次/天（间隔 10~19.5 小时），靠它顶不住 15 分钟节奏
+  - 目标工作流还在排队或执行时跳过当拍，避免运行堆积
 - 快照在仓库里**累积合并**：上游只滚动保留最近约一年的窗口，历史窗口在仓库里不丢
 - **失败保护**：上游回退、窗口数异常、数组长度不齐 → 不写文件、保留旧快照、Action 失败便于告警
 - 浏览器首屏只读**同源快照**（约 60 KB）；仅当快照超过 6 小时或点击「刷新」时才直连上游做实时补齐，失败则保留快照并提示——**不会白屏**
@@ -66,16 +69,16 @@ gh api -X POST repos/zuoshiyue/oil-price-viewer/pages -f source[branch]=main -f 
 ## 维护须知
 
 - **CN 访问**：`*.github.io` 在国内访问可能偏慢，属 GitHub Pages 固有限制
-- **schedule 停摆**：公开仓库 60 天无活动会静默停用定时任务；页面有浏览器实时补齐可自愈，但建议每周手动触发一次保活：
+- **schedule 停摆**：公开仓库 60 天无活动会静默停用定时任务；`keepalive.yml` 的自接力链路同样能兜住这类停摆。若整条链路也没了，手动触发一下即可：
   ```bash
-  gh workflow run deploy.yml --repo zuoshiyue/oil-price-viewer
+  gh workflow run keepalive.yml --repo zuoshiyue/oil-price-viewer
   ```
 - 仓库无任何密钥；抓取脚本只用 Node 20 内置模块，零第三方依赖
 
 ## 目录结构
 
 ```
-.github/workflows/   ci.yml（测试）+ deploy.yml（抓取/提交/部署）
+.github/workflows/   ci.yml（测试）+ deploy.yml（抓取/提交/部署）+ keepalive.yml（常驻调度，每 15 分钟触发 deploy.yml）
 scripts/             抓取 CLI 与纯函数库（含单测）
 assets/              前端：logic.js / chart.js / view-state.js / app.js / styles.css（含单测）
 data/                快照产物（入库，累积历史）
