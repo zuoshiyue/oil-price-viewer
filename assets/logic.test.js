@@ -17,6 +17,9 @@ import {
   hasAdjustmentInRange,
   nearestByX,
   parseDateOnly,
+  describeFreshness,
+  formatBeijingStamp,
+  ageText,
 } from './logic.js';
 
 const DATES = ['2026-11-01', '2026-11-07', '2026-11-13', '2026-11-20'];
@@ -302,4 +305,41 @@ test('formatPercent 把比率格式化成带符号的百分比', () => {
 
 test('formatPercent 空值显示破折号', () => {
   assert.equal(formatPercent(null), '—');
+});
+
+
+test('formatBeijingStamp 用北京时间展示快照时间', () => {
+  assert.equal(formatBeijingStamp('2026-12-14T01:00:00Z'), '12-14 09:00');
+  assert.equal(formatBeijingStamp(null), '未知');
+  assert.equal(formatBeijingStamp('不是时间'), '不是时间');
+});
+
+test('ageText 输出相对时间', () => {
+  const now = Date.parse('2026-12-14T02:00:00Z');
+  assert.equal(ageText('2026-12-14T01:59:30Z', now), '刚刚');
+  assert.equal(ageText('2026-12-14T01:30:00Z', now), '30 分钟前');
+  assert.equal(ageText('2026-12-14T01:00:00Z', now), '1 小时前');
+  assert.equal(ageText('2026-12-11T02:00:00Z', now), '3 天前');
+  assert.equal(ageText('乱写', now), '');
+});
+
+test('describeFreshness 把实时部分与快照部分分开说', () => {
+  const now = Date.parse('2026-12-14T02:00:00Z');
+  const snapshotAt = '2026-12-14T01:00:00Z';
+  const withLive = describeFreshness({ snapshotAt, liveAt: '2026-12-14T01:58:00Z', now });
+  assert.match(withLive.text, /原油实时/);
+  assert.match(withLive.text, /挂牌价快照/);
+  assert.match(withLive.text, /1 小时前/);
+  assert.equal(withLive.state, 'live');
+
+  const noLive = describeFreshness({ snapshotAt, now });
+  assert.match(noLive.text, /数据更新于/);
+  assert.equal(noLive.state, 'ok');
+
+  // 快照本身过期时不给绿字
+  const staleLive = describeFreshness({ snapshotAt: '2026-12-12T02:00:00Z', liveAt: '2026-12-14T01:58:00Z', now });
+  assert.equal(staleLive.state, 'stale');
+
+  const stale = describeFreshness({ snapshotAt: '2026-12-12T02:00:00Z', now });
+  assert.equal(stale.state, 'stale');
 });

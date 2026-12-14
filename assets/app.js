@@ -19,11 +19,12 @@ import {
   hasAdjustmentInRange,
   nearestByX,
   parseDateOnly,
-} from './logic.js?v=20261205.1';
-import { renderChart, GRADE_COLORS, GRADE_LABELS, GRADE_DASH } from './chart.js?v=20261205.1';
+  describeFreshness,
+} from './logic.js?v=20261214.1';
+import { renderChart, GRADE_COLORS, GRADE_LABELS, GRADE_DASH } from './chart.js?v=20261214.1';
 // 浏览器直接复用 CI 数据管道（Pages 上都是静态文件，node 测试同源可 import）
-import { buildSnapshot } from '../scripts/lib/transform.mjs?v=20261205.1';
-import { fetchOilTable, fetchNearTime, fetchCrudeSpot } from '../scripts/lib/upstream.mjs?v=20261205.1';
+import { buildSnapshot } from '../scripts/lib/transform.mjs?v=20261214.1';
+import { fetchOilTable, fetchNearTime, fetchCrudeSpot } from '../scripts/lib/upstream.mjs?v=20261214.1';
 import {
   defaultState,
   parseHashState,
@@ -32,7 +33,7 @@ import {
   selectRegionRows,
   TABLE_GRADES,
   ALL_GRADES,
-} from './view-state.js?v=20261205.1';
+} from './view-state.js?v=20261214.1';
 
 const SNAPSHOT_URL = './data/oil-prices.json';
 const IP_GEO = 'https://ipinfo.io/json';
@@ -319,6 +320,7 @@ function bootstrap() {
   const state = parseHashState(window.location.hash, defaultState());
   let snapshot = null;
   let liveMode = false;
+  let liveCrudeAt = null;
   let activeIndex = -1;
 
   const announce = (message) => {
@@ -600,14 +602,30 @@ function bootstrap() {
     renderTable(view);
     renderExtras(view, { nextWindow: null, crude: null });
 
-    const metaText = liveMode ? `${view.metaText} · 已实时更新` : view.metaText;
-    setMeta(view.stale ? `${metaText} · 数据可能滞后` : metaText, view.stale ? 'stale' : null);
+    applyMeta(view);
     document.title = `${view.regionName}油价 · ${view.grades.map((g) => GRADE_LABELS[g] ?? g).join('/')} · 油价看板`;
+  }
+
+  /**
+   * 顶部数据说明：实时部分与快照部分分开标，别让人误以为整站数据都旧了。
+   */
+  function applyMeta(view) {
+    const freshness = describeFreshness({
+      snapshotAt: snapshot?.meta?.generatedAt,
+      liveAt: liveCrudeAt,
+      now: Date.now(),
+    });
+    const text = liveMode ? freshness.text + ' · 已实时更新' : freshness.text;
+    // 有实时数据时用新鲜度状态（live / stale），否则退回快照是否过期
+    const stateName = liveCrudeAt ? freshness.state : (view?.stale ? 'stale' : null);
+    setMeta(text, stateName);
   }
 
   function setMeta(text, stateName) {
     if (!dom.metaBar) return;
-    dom.metaBar.textContent = text;
+    // 写进内层节点，别把整条状态栏的结构冲掉
+    const row = dom.metaBar.querySelector('#meta-fetched') ?? dom.metaBar;
+    row.textContent = text;
     if (stateName) dom.metaBar.dataset.state = stateName;
     else delete dom.metaBar.dataset.state;
   }
@@ -711,8 +729,14 @@ function bootstrap() {
     } catch (error) {
       liveMode = false;
       render();
-      setMeta(`${deriveView(snapshot, state, new Date()).metaText} · 数据源暂不可用，显示上次快照`, 'error');
-      announce('数据源暂不可用，仍显示上次快照');
+      // 上游金投网不允许浏览器跨域读取，这属于常态而不是故障：
+      // 至少把可直连的实时原油刷出来，并告诉用户挂牌价该怎么更新。
+      await refreshExtras();
+      setMeta(
+        '国内挂牌价上游禁跨域，浏览器取不到 · 已刷新实时原油 · 挂牌价请点击「立即更新」由 CI 重新抓取',
+        'stale',
+      );
+      announce('国内挂牌价需由 CI 抓取，已刷新实时原油部分');
     } finally {
       dom.refreshBtn?.removeAttribute('aria-busy');
     }
@@ -729,12 +753,14 @@ function bootstrap() {
     }
     try {
       extra.crude = await fetchCrudeSpot();
+      liveCrudeAt = new Date().toISOString();
     } catch {
       /* 用快照里的值 */
     }
     if (snapshot) {
       const view = deriveView(snapshot, state, new Date());
       renderExtras(view, extra);
+      applyMeta(view);
     }
   }
 
@@ -794,9 +820,9 @@ function bootstrap() {
       dom.regionSelect.value = state.regionKey;
       syncControls();
       render();
+      // 实时补齐：原油（腾讯行情）浏览器可直连，直接刷；
+      // 国内挂牌价上游禁跨域，只能靠 CI 快照，别在加载时白跑一次注定失败的请求
       refreshExtras();
-      // 快照过期时自动尝试一次实时补齐；正常情况下不做这次大流量拉取
-      if (deriveView(snapshot, state, new Date()).stale) refreshLive();
     } catch (error) {
       setMeta(`数据加载失败：${error.message}`, 'error');
       dom.priceCards.replaceChildren();

@@ -280,3 +280,61 @@ export function nearestByX(items, x) {
   }
   return best;
 }
+
+/**
+ * 把 ISO 时间戳格式化成北京时间「MM-DD HH:MM」。
+ */
+export function formatBeijingStamp(value) {
+  if (!value) return '未知';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return String(value);
+  const parts = new Intl.DateTimeFormat('zh-CN', {
+    timeZone: 'Asia/Shanghai',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(date);
+  const get = (type) => parts.find((p) => p.type === type)?.value ?? '';
+  return get('month') + '-' + get('day') + ' ' + get('hour') + ':' + get('minute');
+}
+
+/** 「3 小时前」这类相对时间；无法解析时返回空串。 */
+export function ageText(value, now = Date.now()) {
+  const t = Date.parse(value);
+  if (!Number.isFinite(t)) return '';
+  const minutes = Math.floor(Math.max(0, now - t) / 60000);
+  if (minutes < 1) return '刚刚';
+  if (minutes < 60) return minutes + ' 分钟前';
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return hours + ' 小时前';
+  return Math.floor(hours / 24) + ' 天前';
+}
+
+/**
+ * 数据新鲜度说明：把「浏览器能实时补齐的部分」和「只能靠 CI 快照的部分」分开讲。
+ *
+ * - 原油走腾讯行情，浏览器可直连 → 标「实时」
+ * - 国内挂牌价来自金投网，跨域被浏览器拦下 → 只能靠 CI 快照 → 标「快照（N 小时前）」
+ *
+ * @param {{snapshotAt?: string, liveAt?: string|null, now?: number}} input
+ * @returns {{text: string, state: 'ok'|'stale'|'live'}}
+ */
+export function describeFreshness({ snapshotAt, liveAt = null, now = new Date() } = {}) {
+  const nowDate = now instanceof Date ? now : new Date(now);
+  const nowMs = nowDate.getTime();
+  const snapStamp = formatBeijingStamp(snapshotAt);
+  const age = ageText(snapshotAt, nowMs);
+  const stale = isStale(snapshotAt, nowDate, STALE_HOURS);
+  if (liveAt) {
+    return {
+      text: '原油实时 ' + formatBeijingStamp(liveAt) + ' · 挂牌价快照 ' + snapStamp + (age ? '（' + age + '）' : ''),
+      state: stale ? 'stale' : 'live',
+    };
+  }
+  return {
+    text: '数据更新于 ' + snapStamp + (age ? '（' + age + '）' : ''),
+    state: stale ? 'stale' : 'ok',
+  };
+}

@@ -247,6 +247,22 @@ a {
   color: var(--up);
 }
 
+.status[data-state='live'] {
+  color: var(--down);
+}
+
+.status__action {
+  font-size: 0.72rem;
+  color: var(--fg-faint);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  white-space: nowrap;
+}
+
+.status__action:hover {
+  color: var(--primary);
+}
+
 /* 图标按钮 */
 .icon-btn {
   display: inline-flex;

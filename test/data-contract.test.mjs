@@ -66,8 +66,17 @@ test('全国均价每个点至少有一个省份参与', () => {
   }
 });
 
-test('最近一次调价日期不早于快照里的最新窗口', () => {
-  assert.equal(snapshot.national.lastAdjust.date, snapshot.dates.at(-1));
+test('最近一次调价日期在序列内，且其后价格未变', () => {
+  const idx = snapshot.dates.indexOf(snapshot.national.lastAdjust.date);
+  assert.ok(idx >= 0, 'lastAdjust.date 不在日期轴上');
+  // 「不调价」窗口上游照样写一行且涨跌全 0 → lastAdjust 必须指向最后一次真实调价
+  assert.ok(idx < snapshot.dates.length - 1, '不调价窗口不应被算作调价日');
+  for (const grade of GRADES) {
+    const last = snapshot.national[grade].at(-1);
+    const at = snapshot.national[grade][idx];
+    if (last === null || at === null) continue;
+    assert.equal(last, at, grade + ' 在 lastAdjust 之后价格发生了变化');
+  }
 });
 
 test('最新调价窗口在 60 天内（否则需要重跑抓取脚本）', () => {
