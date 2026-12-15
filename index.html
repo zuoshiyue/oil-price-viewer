@@ -1,27 +1,30 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="dark">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="light dark" />
     <script>
-      // 仅用于避免主题闪烁：把用户偏好写回 meta，CSS 通过 :root:has(...) 读取。
-      // 必须是内联、非 module、无 defer —— module 脚本是延迟执行的，来不及防闪烁。
-      try {
-        var stored = localStorage.getItem('oil-price-viewer:color-scheme');
-        if (stored === 'light' || stored === 'dark') {
-          document.querySelector('meta[name="color-scheme"]').content = stored;
+      // 防闪白：必须在 <head> 里内联、非 module、无 defer —— module 是延迟执行的，
+      // 等它跑到时首帧已经画完了，用户会看到一帧浅色底。
+      (function () {
+        try {
+          var t = localStorage.getItem('oil-price-viewer:color-scheme');
+          if (t !== 'light' && t !== 'dark') {
+            t = window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+          }
+          document.documentElement.setAttribute('data-theme', t);
+        } catch (e) {
+          /* 隐私模式读不到存储：保持 <html> 上的 dark 默认值 */
         }
-      } catch (e) {
-        /* 隐私模式或禁用存储时忽略，主题仍跟随系统 */
-      }
+      })();
     </script>
     <meta
       name="description"
       content="全国 31 省 92/95/98 号汽油与 0 号柴油的当前挂牌价、省际对比，以及调价窗口的阶梯走势与 Brent 原油叠加。"
     />
-    <meta name="theme-color" content="#f5f7fa" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#121518" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#07090f" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#f4f6fb" media="(prefers-color-scheme: light)" />
     <meta property="og:type" content="website" />
     <meta property="og:title" content="油价看板 · 92/95/98/0 号油价与走势" />
     <meta property="og:description" content="31 省挂牌价对比、调价窗口阶梯走势与 Brent 原油叠加。" />
@@ -29,80 +32,78 @@
     <meta name="twitter:card" content="summary" />
     <link
       rel="icon"
-      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231c5fbe'/%3E%3Cpath d='M8 20l5-5 4 3 7-7' fill='none' stroke='%23fff' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%237c8cff'/%3E%3Cpath d='M8 20l5-5 4 3 7-7' fill='none' stroke='%23fff' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"
     />
     <title>油价看板 · 92/95/98/0 号油价与走势</title>
-    <link rel="stylesheet" href="./assets/styles.css?v=20261214.1" />
+    <link rel="stylesheet" href="./assets/styles.css?v=20261215.1" />
   </head>
   <body>
+    <div class="bg-fx" aria-hidden="true">
+      <span class="orb orb-a"></span>
+      <span class="orb orb-b"></span>
+      <span class="orb orb-c"></span>
+      <span class="grain"></span>
+    </div>
+
     <a class="skip-link" href="#main">跳到主内容</a>
 
-    <header class="site-header">
-      <div class="topbar">
-        <div class="topbar__brand">
+    <header class="topbar">
+      <div class="wrap topbar-inner">
+        <a class="brand" href="./" aria-label="油价看板 首页">
           <span class="brand-mark" aria-hidden="true">
-            <svg viewBox="0 0 32 32" fill="none">
-              <rect width="32" height="32" rx="9" fill="currentColor" />
+            <svg viewBox="0 0 32 32" width="26" height="26" fill="none">
               <path
-                d="M7.5 21.5l5.2-6.3 3.9 3.1 7.4-8.6"
+                d="M6.4 21.6l5.2-6.4 3.9 3.1 8.1-9.5"
                 stroke="#fff"
-                stroke-width="2.4"
+                stroke-width="2.6"
                 stroke-linecap="round"
                 stroke-linejoin="round"
               />
-              <circle cx="24" cy="9.7" r="2" fill="#fff" />
+              <circle cx="24.6" cy="8.6" r="2.1" fill="#fff" />
             </svg>
           </span>
-          <div class="brand-text">
-            <h1>油价看板</h1>
-            <p class="brand-sub">发改委挂牌价 · 生效日口径</p>
-          </div>
-        </div>
+          <span class="brand-text"><b>油价看板</b><i>Oil Price Viewer</i></span>
+        </a>
 
-        <div class="topbar__status">
-          <p class="status" id="meta-bar" role="status">
-            <span class="status__row" id="meta-fetched">正在加载数据…</span>
-          </p>
-          <button type="button" id="refresh-btn" class="icon-btn icon-btn--compact" aria-label="刷新数据">
+        <div class="topbar-actions">
+          <a class="ghost-btn" href="https://zuoshiyue.github.io/" target="_blank" rel="noopener">服务总台 ↗</a>
+          <button type="button" id="refresh-btn" class="icon-btn icon-btn--text icon-btn--compact" aria-label="刷新数据">
             <svg class="icon-btn__glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M21 12a9 9 0 1 1-2.64-6.36" />
               <path d="M21 3v6h-6" />
             </svg>
             <span class="icon-btn__text">刷新</span>
           </button>
-          <a class="status__action" href="https://github.com/zuoshiyue/oil-price-viewer/actions/workflows/deploy.yml" target="_blank" rel="noopener">立即更新 ↗</a>
-          <button type="button" id="theme-toggle" class="icon-btn icon-btn--square" aria-label="切换深色主题">
-            <span class="theme-toggle__light" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <circle cx="12" cy="12" r="4" />
-                <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" />
-              </svg>
-            </span>
-            <span class="theme-toggle__dark" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
-              </svg>
-            </span>
-            <span class="visually-hidden">切换深色主题</span>
+          <button type="button" id="theme-toggle" class="icon-btn icon-btn--square" aria-label="切换主题" title="切换主题（T）">
+            <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+            </svg>
+            <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="4" />
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" />
+            </svg>
           </button>
         </div>
       </div>
 
-      <nav class="sectionnav" aria-label="页面内导航">
+      <nav class="sectionnav wrap" aria-label="页面内导航">
         <a href="#current" data-nav="current">当前油价</a>
         <a href="#trend" data-nav="trend">走势</a>
         <a href="#compare" data-nav="compare">各省对比</a>
         <a href="#extra" data-nav="extra">调价与原油</a>
+        <span class="sectionnav__gap" aria-hidden="true"></span>
+        <p class="status" id="meta-bar" role="status">
+          <span class="status__row" id="meta-fetched">正在加载数据…</span>
+        </p>
+        <a class="status__action" href="https://github.com/zuoshiyue/oil-price-viewer/actions/workflows/deploy.yml" target="_blank" rel="noopener">立即更新 ↗</a>
       </nav>
     </header>
 
-    <main id="main">
+    <main id="main" class="wrap content">
       <!-- ============ 当前油价 ============ -->
       <section class="section" id="current" aria-labelledby="current-heading">
-        <div class="section-head">
-          <h2 id="current-heading" class="section-title">当前油价</h2>
-          <p class="section-note">发改委挂牌价（生效日口径）· 非加油站成交价</p>
-        </div>
+        <h2 id="current-heading" class="sec-title"><span class="sec-bar"></span>当前油价</h2>
+        <p class="sec-note">发改委挂牌价（生效日口径）· 非加油站成交价</p>
 
         <div class="region-bar">
           <label class="field" for="region-select">
@@ -111,7 +112,7 @@
               <option value="national">全国参考均价</option>
             </select>
           </label>
-          <button type="button" id="locate-btn" class="icon-btn" aria-label="定位我的省份">
+          <button type="button" id="locate-btn" class="icon-btn icon-btn--text" aria-label="定位我的省份">
             <svg class="icon-btn__glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <circle cx="12" cy="12" r="7" />
               <path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
@@ -127,10 +128,8 @@
 
       <!-- ============ 走势 ============ -->
       <section class="section" id="trend" aria-labelledby="trend-heading">
-        <div class="section-head">
-          <h2 id="trend-heading" class="section-title">走势</h2>
-          <p class="section-note">阶梯线：价格在调价日跳变、期间保持不变</p>
-        </div>
+        <h2 id="trend-heading" class="sec-title"><span class="sec-bar"></span>走势</h2>
+        <p class="sec-note">阶梯线：价格在调价日跳变、期间保持不变</p>
 
         <div class="trend-toolbar">
           <fieldset class="segmented" id="range-tabs">
@@ -184,7 +183,7 @@
           </label>
         </div>
 
-        <figure class="chart-card">
+        <figure class="chart-card card">
           <figcaption class="chart-card__caption">
             <span class="chart-card__title" id="chart-title">油价走势</span>
             <span class="chart-card__unit" id="chart-unit">元/升</span>
@@ -206,10 +205,8 @@
 
       <!-- ============ 各省对比 ============ -->
       <section class="section" id="compare" aria-labelledby="compare-heading">
-        <div class="section-head">
-          <h2 id="compare-heading" class="section-title">各省对比</h2>
-          <p class="section-note">全国参考均价为 31 省算术平均，与实际零售价可能有差异</p>
-        </div>
+        <h2 id="compare-heading" class="sec-title"><span class="sec-bar"></span>各省对比</h2>
+        <p class="sec-note">全国参考均价为 31 省算术平均，与实际零售价可能有差异</p>
 
         <div class="table-toolbar">
           <label class="field field--search" for="region-search">
@@ -219,7 +216,7 @@
           <p class="toolbar-hint">点击表头排序 · 点击行切换当前省份</p>
         </div>
 
-        <div class="table-wrapper" tabindex="0" role="region" aria-labelledby="compare-heading">
+        <div class="table-wrapper card" tabindex="0" role="region" aria-labelledby="compare-heading">
           <table class="region-table" id="region-table">
             <caption>
               各省发改委挂牌价（元/升），与全国参考均价的差额同样以元/升计。点击行可把上方图表切到该省。
@@ -252,10 +249,8 @@
 
       <!-- ============ 调价与国际原油 ============ -->
       <section class="section" id="extra" aria-labelledby="extra-heading">
-        <div class="section-head">
-          <h2 id="extra-heading" class="section-title">调价与国际原油</h2>
-          <p class="section-note">每吨幅度按上游口径展示，不折算成元/升</p>
-        </div>
+        <h2 id="extra-heading" class="sec-title"><span class="sec-bar"></span>调价与国际原油</h2>
+        <p class="sec-note">每吨幅度按上游口径展示，不折算成元/升</p>
 
         <div class="kpi-grid kpi-grid--two">
           <article class="kpi" id="next-window" data-accent="primary">
@@ -283,34 +278,27 @@
       </section>
     </main>
 
-    <footer class="footer">
-      <div class="footer__cols">
+    <footer class="site-foot wrap">
+      <div class="foot-grid">
         <div>
-          <p class="footer__head">数据来源</p>
-          <p>
-            <a href="https://quote.cngold.org/oil/youjia.html" rel="noreferrer noopener">金投网城市油价</a> ·
-            <a href="https://qt.gtimg.cn/q=hf_CL,hf_OIL" rel="noreferrer noopener">腾讯财经外盘</a> ·
-            <a href="https://quote.cngold.org/" rel="noreferrer noopener">金投网行情</a>
-          </p>
-        </div>
-        <div>
-          <p class="footer__head">口径约定</p>
-          <p>
+          <p class="foot-title">油价看板 · Oil Price Viewer</p>
+          <p class="foot-desc">
             价格为发改委公布的挂牌价（生效日口径），<strong>非加油站实际成交价</strong>，仅供参考。
-            全国参考均价为 31 省算术平均。Brent 为美元/桶，与元/升不折算比较。
-          </p>
-        </div>
-        <div>
-          <p class="footer__head">更新机制</p>
-          <p class="footer__muted">
+            全国参考均价为 31 省算术平均；Brent 为美元/桶，与元/升不折算比较。
             数据由 GitHub Actions 定时抓取并入库，页面读取仓库内快照；快照过期时浏览器会尝试补齐一次。
           </p>
         </div>
+        <ul class="foot-links">
+          <li><a href="https://quote.cngold.org/oil/youjia.html" target="_blank" rel="noopener">金投网城市油价 ↗</a></li>
+          <li><a href="https://qt.gtimg.cn/q=hf_CL,hf_OIL" target="_blank" rel="noopener">腾讯财经外盘行情 ↗</a></li>
+          <li><a href="https://github.com/zuoshiyue/oil-price-viewer" target="_blank" rel="noopener">GitHub 仓库 ↗</a></li>
+          <li><a href="https://zuoshiyue.github.io/" target="_blank" rel="noopener">服务总台 ↗</a></li>
+        </ul>
       </div>
     </footer>
 
     <p id="status-live" class="visually-hidden" role="status" aria-live="polite"></p>
 
-    <script type="module" src="./assets/app.js?v=20261214.1"></script>
+    <script type="module" src="./assets/app.js?v=20261215.1"></script>
   </body>
 </html>
