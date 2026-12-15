@@ -788,22 +788,23 @@ function bootstrap() {
   }
 
   function setupThemeToggle() {
-    const meta = document.querySelector('meta[name="color-scheme"]');
+    const root = document.documentElement;
     dom.themeToggle?.addEventListener('click', () => {
-      const current = meta?.content ?? 'light dark';
-      const prefersDark = window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false;
-      const rendered = current === 'light dark' ? (prefersDark ? 'dark' : 'light') : current;
-      const target = rendered === 'dark' ? 'light' : 'dark';
-      const prefersLight = !prefersDark;
-      const next = target === (prefersLight ? 'light' : 'dark') ? 'light dark' : target;
+      // dark / light 二态切换：配色由 html[data-theme] 决定
+      const current = root.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
+      const next = current === 'dark' ? 'light' : 'dark';
+      root.setAttribute('data-theme', next);
+      // meta 只影响浏览器原生控件（滚动条、表单框），配色本身不再依赖它
+      const meta = document.querySelector('meta[name="color-scheme"]');
       if (meta) meta.content = next;
       try {
-        if (next === 'light dark') localStorage.removeItem(STORAGE_KEY);
-        else localStorage.setItem(STORAGE_KEY, next);
+        localStorage.setItem(STORAGE_KEY, next);
       } catch {
         /* 存不下就算了，主题仍然生效 */
       }
-      announce(next === 'light dark' ? '主题跟随系统' : `已切换到${next === 'dark' ? '深色' : '浅色'}主题`);
+      // 图表颜色是渲染时写进 SVG 的，换主题后要按新 token 重画一次
+      if (snapshot) renderChartFor(deriveView(snapshot, state, new Date()));
+      announce(`已切换到${next === 'dark' ? '深色' : '浅色'}主题`);
     });
   }
 
