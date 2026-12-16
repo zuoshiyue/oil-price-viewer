@@ -278,8 +278,20 @@ export function buildSnapshot({ rows, nearTime, crude, crudeDaily, existing = nu
 export const HEARTBEAT_HOURS = 3;
 
 /**
- * 快照的「内容指纹」：忽略 generatedAt / checkedAt 这类抓取时间戳，
- * 只比对真正会被页面消费的数据（价格、区间、原油、下次调价、数据源健康状态）。
+ * 原油里有两类「盘中实时波动」的数据，不应触发快照写入：
+ * - meta.crude（WTI/Brent 现价，浏览器会自己刷新）
+ * - crudeDaily 最后一个点（当日 Brent 日 K 尚未收盘，价格会随盘中变动）
+ * 日线最后一个点仍保留日期：日期推进或新增一天时指纹会变，属于真正的内容变化。
+ */
+function fingerprintCrudeDaily(daily) {
+  if (!Array.isArray(daily) || daily.length === 0) return daily ?? null;
+  const last = daily[daily.length - 1];
+  return [...daily.slice(0, -1), Array.isArray(last) ? [last[0]] : last];
+}
+
+/**
+ * 快照的「内容指纹」：忽略 generatedAt / checkedAt 这类抓取时间戳与盘中实时报价，
+ * 只比对真正会被页面消费且相对稳定的数据（省份价格、区间、下次调价、数据源健康状态、Brent 日线）。
  */
 export function contentFingerprint(snapshot) {
   if (!snapshot) return '';
@@ -287,12 +299,11 @@ export function contentFingerprint(snapshot) {
     schemaVersion: snapshot.meta?.schemaVersion ?? null,
     lastWindow: snapshot.meta?.lastWindow ?? null,
     nextWindow: snapshot.meta?.nextWindow ?? null,
-    crude: snapshot.meta?.crude ?? null,
     sourceStatus: snapshot.meta?.sourceStatus ?? null,
     dates: snapshot.dates ?? [],
     national: snapshot.national ?? null,
     regions: snapshot.regions ?? null,
-    crudeDaily: snapshot.crudeDaily ?? null,
+    crudeDaily: fingerprintCrudeDaily(snapshot.crudeDaily?.brent),
   });
 }
 

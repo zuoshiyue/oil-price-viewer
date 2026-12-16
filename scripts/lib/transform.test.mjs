@@ -322,6 +322,26 @@ test('contentFingerprint: 数据或数据源状态变化会改变指纹', () => 
   assert.notEqual(contentFingerprint(base), contentFingerprint(degraded));
 });
 
+test('contentFingerprint: 盘中实时原油报价与未收盘的最后一点不改变指纹', () => {
+  const base = buildAt('2026-11-26T08:20:11+08:00', {
+    crude: { wti: 84.13, brent: 90.87, wtiChange: 0.54, brentChange: 0.25, time: '2026-11-26 16:20:00' },
+    crudeDaily: [['2026-11-25', 90.5], ['2026-11-26', 90.8]],
+  });
+  const liveMoved = buildAt('2026-11-26T08:22:11+08:00', {
+    crude: { wti: 85.02, brent: 91.44, wtiChange: 0.77, brentChange: 0.61, time: '2026-11-26 16:22:00' },
+    crudeDaily: [['2026-11-25', 90.5], ['2026-11-26', 91.9]],
+  });
+  assert.equal(contentFingerprint(base), contentFingerprint(liveMoved));
+});
+
+test('contentFingerprint: Brent 日线新增一天会改变指纹', () => {
+  const base = buildAt('2026-11-26T08:20:11+08:00');
+  const nextDay = buildAt('2026-11-27T08:20:11+08:00', {
+    crudeDaily: [['2026-11-25', 90.5], ['2026-11-27', 91.2]],
+  });
+  assert.notEqual(contentFingerprint(base), contentFingerprint(nextDay));
+});
+
 test('stabilizeSnapshot: 内容不变时保留 generatedAt，心跳未到不写盘', () => {
   const t1 = '2026-11-26T08:20:11+08:00';
   const existing = buildAt(t1);
