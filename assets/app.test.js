@@ -227,3 +227,32 @@ test('buildTooltipRows 叠加日期早于所有报价时不加 Brent 行', () =>
   const rows = buildTooltipRows(paths, '2026-11-10', [{ date: '2026-11-13', value: 89.8 }]);
   assert.equal(rows.filter((row) => row.id === 'brent').length, 0);
 });
+
+test('deriveView: 过期判定看 checkedAt（数据旧但最近刚校验过不算过期）', () => {
+  const snapshot = {
+    ...SNAPSHOT,
+    meta: {
+      ...SNAPSHOT.meta,
+      generatedAt: '2026-11-10T08:20:11+08:00',
+      checkedAt: '2026-11-26T11:30:00+08:00',
+    },
+  };
+  const fresh = deriveView(snapshot, BASE_STATE, new Date('2026-11-26T12:00:00+08:00'));
+  assert.equal(fresh.stale, false);
+  const stale = deriveView(snapshot, BASE_STATE, new Date('2026-11-27T12:00:00+08:00'));
+  assert.equal(stale.stale, true);
+});
+
+test('buildTooltipRows: Brent 叠加行给出相对上一日的涨跌', () => {
+  const paths = [{ grade: 'p92', markers: [{ date: '2026-11-13', value: 8.42 }] }];
+  const overlay = [
+    { date: '2026-11-12', value: 90.1 },
+    { date: '2026-11-13', value: 89.8 },
+  ];
+  const rows = buildTooltipRows(paths, '2026-11-13', overlay);
+  const brent = rows.find((row) => row.id === 'brent');
+  assert.ok(brent);
+  assert.equal(brent.change, -0.3);
+  const firstDay = buildTooltipRows(paths, '2026-11-12', overlay).find((row) => row.id === 'brent');
+  assert.equal(firstDay.change, null);
+});

@@ -213,9 +213,9 @@ export function sliceCrude(daily, days = 400) {
 
 /**
  * 组装契约化快照。
- * input: { rows, nearTime, crude, crudeDaily, existing, generatedAt }
+ * input: { rows, nearTime, crude, crudeDaily, existing, generatedAt, sourceStatus }
  */
-export function buildSnapshot({ rows, nearTime, crude, crudeDaily, existing = null, generatedAt }) {
+export function buildSnapshot({ rows, nearTime, crude, crudeDaily, existing = null, generatedAt, sourceStatus = null }) {
   const incoming = normalizeRows(rows ?? []);
   const merged = mergeHistory(existing, incoming);
   const { dates, regions } = merged;
@@ -243,8 +243,10 @@ export function buildSnapshot({ rows, nearTime, crude, crudeDaily, existing = nu
   return {
     meta: {
       generatedAt,
+      checkedAt: generatedAt,
       schemaVersion: 2,
       sources: SOURCES,
+      sourceStatus: sourceStatus ?? null,
       lastWindow: { date: nearTime?.lastWindow?.date ?? lastDate },
       nextWindow: nearTime?.nextWindow
         ? {
@@ -260,6 +262,7 @@ export function buildSnapshot({ rows, nearTime, crude, crudeDaily, existing = nu
             wtiChange: crude.wtiChange ?? null,
             brentChange: crude.brentChange ?? null,
             time: crude.time ?? null,
+            source: crude.source ?? null,
           }
         : null,
       notes: { priceBasis: PRICE_BASIS },
@@ -269,4 +272,56 @@ export function buildSnapshot({ rows, nearTime, crude, crudeDaily, existing = nu
     regions: outRegions,
     crudeDaily: { brent: sliceCrude(crudeDaily ?? []) },
   };
+}
+
+/** 数据没变时的最长静默期（小时）：到点才刷一次 checkedAt，避免每 15 分钟提交一个只改时间戳的 commit。 */
+export const HEARTBEAT_HOURS = 3;
+
+/**
+ * 快照的「内容指纹」：忽略 generatedAt / checkedAt 这类抓取时间戳，
+ * 只比对真正会被页面消费的数据（价格、区间、原油、下次调价、数据源健康状态）。
+ */
+export function contentFingerprint(snapshot) {
+  if (!snapshot) return '';
+  return JSON.stringify({
+    schemaVersion: snapshot.meta?.schemaVersion ?? null,
+    lastWindow: snapshot.meta?.lastWindow ?? null,
+    nextWindow: snapshot.meta?.nextWindow ?? null,
+    crude: snapshot.meta?.crude ?? null,
+    sourceStatus: snapshot.meta?.sourceStatus ?? null,
+    dates: snapshot.dates ?? [],
+    national: snapshot.national ?? null,
+    regions: snapshot.regions ?? null,
+    crudeDaily: snapshot.crudeDaily ?? null,
+  });
+}
+
+/**
+ * 让时间戳语义更诚实：
+ * - content 变了 → generatedAt / checkedAt 都记本次时间，必须落盘；
+ * - content 没变 → 保留原 generatedAt（数据真正更新的时刻），checkedAt 只在距离上次校验
+ *   超过 heartbeatHours（或缺失）时刷新，其余情况原样返回、不产生写盘；
+ * - 结构与既有快照不兼容（首次 / schemaVersion 变化）→ 当作有变化。
+ */
+export function stabilizeSnapshot(existing, fresh, { nowIso, heartbeatHours = HEARTBEAT_HOURS } = {}) {
+  if (!existing || existing?.meta?.schemaVersion !== fresh?.meta?.schemaVersion) {
+    return { snapshot: fresh, changed: true, wrote: true };
+  }
+  if (contentFingerprint(existing) !== contentFingerprint(fresh)) {
+    return { snapshot: fresh, changed: true, wrote: true };
+  }
+  const nowMs = Date.parse(nowIso);
+  const prevCheckedMs = Date.parse(existing.meta?.checkedAt ?? '');
+  const heartbeatDue = !Number.isFinite(prevCheckedMs)
+    || !Number.isFinite(nowMs)
+    || nowMs - prevCheckedMs >= heartbeatHours * 3600000;
+  const next = {
+    ...fresh,
+    meta: {
+      ...fresh.meta,
+      generatedAt: existing.meta?.generatedAt ?? nowIso,
+      checkedAt: heartbeatDue ? nowIso : (existing.meta?.checkedAt ?? nowIso),
+    },
+  };
+  return { snapshot: next, changed: false, wrote: heartbeatDue };
 }

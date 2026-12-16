@@ -10,6 +10,9 @@ import {
   mergeHistory,
   sliceCrude,
   buildSnapshot,
+  contentFingerprint,
+  stabilizeSnapshot,
+  HEARTBEAT_HOURS,
 } from './transform.mjs';
 
 const ROWS = [
@@ -271,4 +274,96 @@ test('buildSnapshot: 与旧快照合并后保留旧历史', () => {
   });
   assert.deepEqual(snapshot.dates, ['2026-01-05', ...DATES]);
   assert.equal(snapshot.regions['北京市'].p92[0], 7.11);
+});
+
+test('buildSnapshot: 带 checkedAt 与 sourceStatus 元信息', () => {
+  const snapshot = buildSnapshot({
+    rows: ROWS,
+    nearTime: { lastWindow: { date: '2026-11-13' }, nextWindow: null },
+    crude: { wti: 84.13, brent: 90.87, wtiChange: 0.54, brentChange: 0.25, time: '2026-11-26 16:20:00', source: 'tencent' },
+    crudeDaily: [],
+    existing: null,
+    generatedAt: '2026-11-26T08:20:11+08:00',
+    sourceStatus: { oilTable: 'ok', nearTime: 'ok', crude: 'ok', brentDaily: 'fallback' },
+  });
+  assert.equal(snapshot.meta.checkedAt, '2026-11-26T08:20:11+08:00');
+  assert.equal(snapshot.meta.sourceStatus.brentDaily, 'fallback');
+  assert.equal(snapshot.meta.crude.source, 'tencent');
+});
+
+function buildAt(generatedAt, overrides = {}) {
+  return buildSnapshot({
+    rows: ROWS,
+    nearTime: { lastWindow: { date: '2026-11-13' }, nextWindow: { date: '2026-11-27', gasolineChange: -440, dieselChange: -425 } },
+    crude: { wti: 84.13, brent: 90.87, wtiChange: 0.54, brentChange: 0.25, time: '2026-11-26 16:20:00' },
+    crudeDaily: [['2026-11-25', 90.5]],
+    existing: null,
+    generatedAt,
+    sourceStatus: { oilTable: 'ok', nearTime: 'ok', crude: 'ok', brentDaily: 'ok' },
+    ...overrides,
+  });
+}
+
+test('contentFingerprint: 相同数据不同时间戳得到同一指纹', () => {
+  const a = buildAt('2026-11-26T08:20:11+08:00');
+  const b = buildAt('2026-11-26T11:20:11+08:00');
+  assert.equal(contentFingerprint(a), contentFingerprint(b));
+});
+
+test('contentFingerprint: 数据或数据源状态变化会改变指纹', () => {
+  const base = buildAt('2026-11-26T08:20:11+08:00');
+  const shifted = buildAt('2026-11-26T08:20:11+08:00', {
+    nearTime: { lastWindow: { date: '2026-11-13' }, nextWindow: { date: '2026-12-11', gasolineChange: null, dieselChange: null } },
+  });
+  const degraded = buildAt('2026-11-26T08:20:11+08:00', {
+    sourceStatus: { oilTable: 'ok', nearTime: 'ok', crude: 'fallback', brentDaily: 'ok' },
+  });
+  assert.notEqual(contentFingerprint(base), contentFingerprint(shifted));
+  assert.notEqual(contentFingerprint(base), contentFingerprint(degraded));
+});
+
+test('stabilizeSnapshot: 内容不变时保留 generatedAt，心跳未到不写盘', () => {
+  const t1 = '2026-11-26T08:20:11+08:00';
+  const existing = buildAt(t1);
+  const fresh = buildAt('2026-11-26T08:50:11+08:00');
+  const decided = stabilizeSnapshot(existing, fresh, { nowIso: '2026-11-26T08:50:11+08:00' });
+  assert.equal(decided.changed, false);
+  assert.equal(decided.wrote, false);
+  assert.equal(decided.snapshot.meta.generatedAt, t1);
+  assert.equal(decided.snapshot.meta.checkedAt, t1);
+});
+
+test('stabilizeSnapshot: 心跳到点只刷 checkedAt，generatedAt 仍保留', () => {
+  const t1 = '2026-11-26T08:20:11+08:00';
+  const existing = buildAt(t1);
+  const later = '2026-11-26T12:00:00+08:00';
+  const fresh = buildAt(later);
+  const decided = stabilizeSnapshot(existing, fresh, { nowIso: later, heartbeatHours: HEARTBEAT_HOURS });
+  assert.equal(decided.changed, false);
+  assert.equal(decided.wrote, true);
+  assert.equal(decided.snapshot.meta.generatedAt, t1);
+  assert.equal(decided.snapshot.meta.checkedAt, later);
+});
+
+test('stabilizeSnapshot: 内容变化时刷新 generatedAt 并写盘', () => {
+  const existing = buildAt('2026-11-26T08:20:11+08:00');
+  const later = '2026-11-26T08:35:00+08:00';
+  const fresh = buildAt(later, {
+    nearTime: { lastWindow: { date: '2026-11-13' }, nextWindow: { date: '2026-12-11', gasolineChange: -200, dieselChange: -190 } },
+  });
+  const decided = stabilizeSnapshot(existing, fresh, { nowIso: later });
+  assert.equal(decided.changed, true);
+  assert.equal(decided.wrote, true);
+  assert.equal(decided.snapshot.meta.generatedAt, later);
+  assert.equal(decided.snapshot.meta.checkedAt, later);
+});
+
+test('stabilizeSnapshot: 没有既有快照或版本不符时首次必须写盘', () => {
+  const fresh = buildAt('2026-11-26T08:20:11+08:00');
+  assert.equal(stabilizeSnapshot(null, fresh, { nowIso: fresh.meta.generatedAt }).wrote, true);
+  const legacy = { ...buildAt('2026-11-20T08:20:11+08:00') };
+  legacy.meta.schemaVersion = 1;
+  const decided = stabilizeSnapshot(legacy, fresh, { nowIso: '2026-11-26T08:20:11+08:00' });
+  assert.equal(decided.changed, true);
+  assert.equal(decided.wrote, true);
 });

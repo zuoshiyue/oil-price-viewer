@@ -7,7 +7,7 @@
  * 3. 对比表的排序**只在同一标号内横向比**（各省之间可比，标号之间不可混排）。
  */
 
-import { RANGES } from './logic.js?v=20261214.1';
+import { RANGES } from './logic.js?v=20261216.1';
 
 /** 对比表固定展示的标号列。89# 数据稀少，不进表。 */
 export const TABLE_GRADES = ['p92', 'p95', 'p98', 'p0'];

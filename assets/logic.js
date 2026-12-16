@@ -313,28 +313,72 @@ export function ageText(value, now = Date.now()) {
 }
 
 /**
+ * 最近 N 次真实调价（跳过价格未变化的「不调价」窗口）。
+ * 幅度 = 该窗口价格 − 上一窗口价格（元/升），缺前值或非有限值的标号不出现在 changes 里。
+ */
+export function recentAdjustments(dates, region, limit = 8) {
+  const grades = ['p92', 'p95', 'p98', 'p0'];
+  const out = [];
+  if (!Array.isArray(dates)) return out;
+  for (let i = dates.length - 1; i >= 1; i -= 1) {
+    const changes = {};
+    let changed = false;
+    for (const grade of grades) {
+      const cur = region?.[grade]?.[i];
+      const prev = region?.[grade]?.[i - 1];
+      if (!Number.isFinite(cur) || !Number.isFinite(prev) || cur === prev) continue;
+      changes[grade] = Math.round((cur - prev) * 100) / 100;
+      changed = true;
+    }
+    if (!changed) continue;
+    out.push({ date: dates[i], changes });
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+/**
+ * 数据源健康说明：只列非 ok 的辅助源（主价格表失败时整轮已中止，不会走到这里）。
+ * 返回空串表示所有源都正常。
+ */
+export function describeSourceHealth(sourceStatus) {
+  if (!sourceStatus || typeof sourceStatus !== 'object') return '';
+  const labels = { nearTime: '下次调价', crude: '国际原油', brentDaily: 'Brent 日线' };
+  const degraded = Object.entries(sourceStatus)
+    .filter(([key, value]) => key !== 'oilTable' && value !== 'ok')
+    .map(([key, value]) => `${labels[key] ?? key}${value === 'fallback' ? '沿用旧值' : '缺失'}`);
+  return degraded.join('、');
+}
+
+/**
  * 数据新鲜度说明：把「浏览器能实时补齐的部分」和「只能靠 CI 快照的部分」分开讲。
  *
  * - 原油走腾讯行情，浏览器可直连 → 标「实时」
  * - 国内挂牌价来自金投网，跨域被浏览器拦下 → 只能靠 CI 快照 → 标「快照（N 小时前）」
  *
- * @param {{snapshotAt?: string, liveAt?: string|null, now?: number}} input
+ * checkedAt 是最近一次成功校验上游的时刻；generatedAt 是数据内容真正更新的时刻。
+ * 过期判定看 checkedAt —— 只要 CI 还在按时校验，快照就不算陈旧。
+ *
+ * @param {{snapshotAt?: string, checkedAt?: string, liveAt?: string|null, now?: number}} input
  * @returns {{text: string, state: 'ok'|'stale'|'live'}}
  */
-export function describeFreshness({ snapshotAt, liveAt = null, now = new Date() } = {}) {
+export function describeFreshness({ snapshotAt, checkedAt = null, liveAt = null, now = new Date() } = {}) {
   const nowDate = now instanceof Date ? now : new Date(now);
   const nowMs = nowDate.getTime();
   const snapStamp = formatBeijingStamp(snapshotAt);
-  const age = ageText(snapshotAt, nowMs);
-  const stale = isStale(snapshotAt, nowDate, STALE_HOURS);
+  const checkSource = checkedAt ?? snapshotAt;
+  const checkStamp = formatBeijingStamp(checkSource);
+  const age = ageText(checkSource, nowMs);
+  const stale = isStale(checkSource, nowDate, STALE_HOURS);
+  const checkNote = checkedAt && checkedAt !== snapshotAt ? ` · 校验于 ${checkStamp}` : '';
   if (liveAt) {
     return {
-      text: '原油实时 ' + formatBeijingStamp(liveAt) + ' · 挂牌价快照 ' + snapStamp + (age ? '（' + age + '）' : ''),
+      text: '原油实时 ' + formatBeijingStamp(liveAt) + ' · 挂牌价快照 ' + snapStamp + checkNote + (age ? '（' + age + '）' : ''),
       state: stale ? 'stale' : 'live',
     };
   }
   return {
-    text: '数据更新于 ' + snapStamp + (age ? '（' + age + '）' : ''),
+    text: '数据更新于 ' + snapStamp + checkNote + (age ? '（' + age + '）' : ''),
     state: stale ? 'stale' : 'ok',
   };
 }

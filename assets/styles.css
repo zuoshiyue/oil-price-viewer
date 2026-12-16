@@ -837,6 +837,13 @@ fieldset legend {
   }
 }
 
+/* 更窄的屏幕：顶栏收起「服务总台」文字链接（页脚仍保留入口），避免顶栏溢出 */
+@media (max-width: 480px) {
+  .topbar-actions .ghost-btn {
+    display: none;
+  }
+}
+
 .switch {
   display: inline-flex;
   align-items: center;
@@ -1456,6 +1463,28 @@ fieldset legend {
   container-type: inline-size;
 }
 
+/* 最近调价记录：只读表格，不沿用对比表的可点击行手型 */
+.adjust-wrapper {
+  margin-block-start: 1rem;
+  max-block-size: none;
+}
+
+.adjust-table {
+  min-inline-size: 460px;
+}
+
+.adjust-table tbody tr {
+  cursor: default;
+}
+
+.adjust-table tbody th {
+  font-variant-numeric: tabular-nums;
+}
+
+.adjust-table .delta {
+  white-space: nowrap;
+}
+
 .region-table {
   inline-size: 100%;
   min-inline-size: 620px;
@@ -1808,6 +1837,10 @@ fieldset legend {
   .icon-btn--compact {
     inline-size: 38px;
     padding: 0;
+  }
+
+  .topbar-actions .icon-btn {
+    flex: 0 0 auto;
   }
 
   .icon-btn--compact .icon-btn__text {

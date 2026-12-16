@@ -20,6 +20,8 @@ import {
   describeFreshness,
   formatBeijingStamp,
   ageText,
+  recentAdjustments,
+  describeSourceHealth,
 } from './logic.js';
 
 const DATES = ['2026-11-01', '2026-11-07', '2026-11-13', '2026-11-20'];
@@ -342,4 +344,67 @@ test('describeFreshness 把实时部分与快照部分分开说', () => {
 
   const stale = describeFreshness({ snapshotAt: '2026-12-12T02:00:00Z', now });
   assert.equal(stale.state, 'stale');
+});
+
+test('recentAdjustments: 跳过不调价窗口，按生效日倒序给出各标号幅度', () => {
+  const dates = ['2026-10-16', '2026-10-30', '2026-11-13', '2026-11-27'];
+  const region = {
+    p92: [8.61, 8.89, 8.89, 8.37],
+    p95: [9.17, 9.46, 9.46, 8.91],
+    p98: [10.67, 10.96, 10.96, 10.41],
+    p0: [8.36, 8.65, 8.65, 8.11],
+  };
+  const rows = recentAdjustments(dates, region, 5);
+  // 11-27 与 10-30 有变化；11-13 价格没动，不算一次调价
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].date, '2026-11-27');
+  assert.equal(rows[0].changes.p92, -0.52);
+  assert.equal(rows[0].changes.p0, -0.54);
+  assert.equal(rows[1].date, '2026-10-30');
+  assert.equal(rows[1].changes.p92, 0.28);
+});
+
+test('recentAdjustments: 缺前值或非数字的标号不写入 changes，limit 生效', () => {
+  const dates = ['2026-01-01', '2026-01-02', '2026-01-03'];
+  const region = { p92: [null, 8.2, 8.4], p95: [9.0, null, 9.3], p98: [10, 10, 10], p0: [7.5, 7.5, 7.4] };
+  const rows = recentAdjustments(dates, region, 1);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].date, '2026-01-03');
+  assert.equal(rows[0].changes.p92, 0.2);
+  assert.equal(rows[0].changes.p0, -0.1);
+  assert.equal(rows[0].changes.p95, undefined);
+ });
+
+test('describeSourceHealth: 只列降级的辅助源，全正常返回空串', () => {
+  assert.equal(describeSourceHealth(null), '');
+  assert.equal(describeSourceHealth({ oilTable: 'ok', nearTime: 'ok', crude: 'ok', brentDaily: 'ok' }), '');
+  assert.equal(
+    describeSourceHealth({ oilTable: 'ok', nearTime: 'ok', crude: 'fallback', brentDaily: 'missing' }),
+    '国际原油沿用旧值、Brent 日线缺失',
+  );
+});
+
+test('describeFreshness: 过期判定看 checkedAt 而不是 generatedAt', () => {
+  const now = Date.parse('2026-12-14T02:00:00Z');
+  const oldData = '2026-12-10T01:00:00Z';
+  const freshCheck = '2026-12-14T01:30:00Z';
+  const result = describeFreshness({ snapshotAt: oldData, checkedAt: freshCheck, now });
+  assert.equal(result.state, 'ok');
+  assert.match(result.text, /数据更新于/);
+  assert.match(result.text, /校验于/);
+  assert.match(result.text, /30 分钟前/);
+});
+
+test('describeFreshness: 有实时价时 checkedAt 也参与过期判断', () => {
+  const now = Date.parse('2026-12-14T02:00:00Z');
+  const staleCheck = '2026-12-13T10:00:00Z';
+  const result = describeFreshness({
+    snapshotAt: '2026-12-12T01:00:00Z',
+    checkedAt: staleCheck,
+    liveAt: '2026-12-14T01:58:00Z',
+    now,
+  });
+  assert.equal(result.state, 'stale');
+  assert.match(result.text, /原油实时/);
+  assert.match(result.text, /挂牌价快照/);
 });

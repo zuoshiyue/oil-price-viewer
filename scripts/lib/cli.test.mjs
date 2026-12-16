@@ -252,3 +252,58 @@ test('runCli: 辅助端点失败不致命，快照仍然写出', async () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('runCli: 数据没变且心跳未到时不重写文件，generatedAt 保持不变', async () => {
+  const { dir, out } = tmpOut();
+  try {
+    const t1 = '2026-01-13T08:20:11+08:00';
+    const t2 = '2026-01-13T08:50:11+08:00';
+    const first = await runCli([], { fetchers: FAKE_FETCHERS, out, generatedAt: t1 });
+    assert.equal(first.exitCode, 0);
+    const before = JSON.parse(readFileSync(out, 'utf8'));
+    assert.equal(before.meta.generatedAt, t1);
+    assert.equal(before.meta.checkedAt, t1);
+
+    const second = await runCli([], { fetchers: FAKE_FETCHERS, out, generatedAt: t2 });
+    assert.equal(second.exitCode, 0);
+    assert.match(second.stdout, /changed=no/);
+    assert.match(second.stdout, /write=no/);
+    const after = JSON.parse(readFileSync(out, 'utf8'));
+    assert.equal(after.meta.generatedAt, t1);
+    assert.equal(after.meta.checkedAt, t1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('runCli: 心跳到点只刷 checkedAt 并落盘，generatedAt 仍是内容更新时刻', async () => {
+  const { dir, out } = tmpOut();
+  try {
+    const t1 = '2026-01-13T08:20:11+08:00';
+    const t3 = '2026-01-13T12:30:00+08:00';
+    await runCli([], { fetchers: FAKE_FETCHERS, out, generatedAt: t1 });
+    const result = await runCli([], { fetchers: FAKE_FETCHERS, out, generatedAt: t3 });
+    assert.equal(result.exitCode, 0);
+    assert.match(result.stdout, /changed=no/);
+    assert.match(result.stdout, /write=yes/);
+    const after = JSON.parse(readFileSync(out, 'utf8'));
+    assert.equal(after.meta.generatedAt, t1);
+    assert.equal(after.meta.checkedAt, t3);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('runCli: 主表失败时保留旧快照并退出非 0', async () => {
+  const { dir, out } = tmpOut();
+  try {
+    await runCli([], { fetchers: FAKE_FETCHERS, out, generatedAt: '2026-01-13T08:20:11+08:00' });
+    const before = readFileSync(out, 'utf8');
+    const failing = { ...FAKE_FETCHERS, fetchOilTable: async () => { throw new Error('upstream 503'); } };
+    const result = await runCli([], { fetchers: failing, out, generatedAt: '2026-01-13T09:20:11+08:00' });
+    assert.notEqual(result.exitCode, 0);
+    assert.equal(readFileSync(out, 'utf8'), before);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -17,7 +17,7 @@ import { readFileSync, writeFileSync, mkdirSync, renameSync, existsSync } from '
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { buildSnapshot } from './lib/transform.mjs';
+import { buildSnapshot, stabilizeSnapshot } from './lib/transform.mjs';
 import {
   fetchOilTable as defaultFetchOilTable,
   fetchNearTime as defaultFetchNearTime,
@@ -168,42 +168,80 @@ export async function runCli(argv, { fetchers = {}, out = DEFAULT_OUT, generated
     return { exitCode: 1, stdout: '', stderr: `主价格表抓取失败：${error.message}` };
   }
 
-  // 辅助端点失败不致命：保留旧快照里的对应信息即可。
-  const [nearTime, crude, crudeDaily] = await Promise.all([
-    fetchNearTime().catch(() => existing?.meta?.nextWindow
+  // 辅助端点失败不致命：保留旧快照里的对应信息即可，但要把降级状态记进 meta，
+  // 页面与排查的人都能一眼看出哪一路沿用旧值（而不是以为整份快照都是新的）。
+  const sourceStatus = { oilTable: 'ok' };
+  const failStatus = (fallbackValue) => (fallbackValue ? 'fallback' : 'missing');
+
+  let nearTime = null;
+  try {
+    nearTime = await fetchNearTime();
+    sourceStatus.nearTime = 'ok';
+  } catch {
+    const fallback = existing?.meta?.nextWindow
       ? { lastWindow: existing.meta.lastWindow, nextWindow: existing.meta.nextWindow }
-      : null),
-    fetchCrudeSpot().catch(() => existing?.meta?.crude ?? null),
-    fetchBrentDaily().catch(() => existing?.crudeDaily?.brent ?? []),
-  ]);
+      : null;
+    nearTime = fallback;
+    sourceStatus.nearTime = failStatus(fallback);
+  }
+
+  let crude = null;
+  try {
+    crude = await fetchCrudeSpot();
+    sourceStatus.crude = 'ok';
+  } catch {
+    crude = existing?.meta?.crude ?? null;
+    sourceStatus.crude = failStatus(crude);
+  }
+
+  let crudeDaily = null;
+  try {
+    crudeDaily = await fetchBrentDaily();
+    sourceStatus.brentDaily = 'ok';
+  } catch {
+    crudeDaily = existing?.crudeDaily?.brent ?? [];
+    sourceStatus.brentDaily = failStatus(crudeDaily.length ? crudeDaily : null);
+  }
 
   // 先用不含历史的上游数据算出基准快照，用来核对既有快照是否可信。
-  const baseSnapshot = buildSnapshot({ rows, nearTime, crude, crudeDaily, existing: null, generatedAt: stamp });
+  const baseSnapshot = buildSnapshot({
+    rows, nearTime, crude, crudeDaily, existing: null, generatedAt: stamp, sourceStatus,
+  });
   const trustedExisting = pickExisting(existing, baseSnapshot);
   const historyKept = Boolean(trustedExisting);
-  const snapshot = buildSnapshot({ rows, nearTime, crude, crudeDaily, existing: trustedExisting, generatedAt: stamp });
+  const snapshot = buildSnapshot({
+    rows, nearTime, crude, crudeDaily, existing: trustedExisting, generatedAt: stamp, sourceStatus,
+  });
 
   const validation = validateSnapshot(snapshot, existing);
   if (!validation.ok) {
     return { exitCode: 1, stdout: '', stderr: `快照校验未通过：${validation.reason}（保留既有快照）` };
   }
 
+  // 时间戳语义：内容没变时保留原 generatedAt，只在心跳到点时刷 checkedAt，
+  // 这样"上游没变化"不会每 15 分钟产生一个只改时间戳的提交。
+  const decided = stabilizeSnapshot(existing, snapshot, { nowIso: stamp });
+  const persisted = decided.snapshot;
+
   const summary = [
     `rows=${rows.length}`,
-    `dates=${snapshot.dates.length}`,
-    `latest=${snapshot.dates.at(-1)}`,
-    `provinces=${Object.keys(snapshot.regions).length}`,
-    `nextWindow=${snapshot.meta.nextWindow?.date ?? '-'}`,
+    `dates=${persisted.dates.length}`,
+    `latest=${persisted.dates.at(-1)}`,
+    `provinces=${Object.keys(persisted.regions).length}`,
+    `nextWindow=${persisted.meta.nextWindow?.date ?? '-'}`,
     `history=${historyKept ? 'kept' : 'discarded'}`,
+    `changed=${decided.changed ? 'yes' : 'no'}`,
+    `write=${decided.wrote ? 'yes' : 'no'}`,
+    `sources=${Object.entries(sourceStatus).map(([k, v]) => `${k}:${v}`).join(',')}`,
     `output=${options.dryRun ? '(dry-run, 未写入)' : outPath}`,
   ].join(' ');
 
   if (options.dryRun) {
-    return { exitCode: 0, stdout: `${summary}\n`, stderr: '', snapshot };
+    return { exitCode: 0, stdout: `${summary}\n`, stderr: '', snapshot: persisted };
   }
 
-  writeAtomic(outPath, snapshot);
-  return { exitCode: 0, stdout: `${summary}\n`, stderr: '', snapshot };
+  if (decided.wrote) writeAtomic(outPath, persisted);
+  return { exitCode: 0, stdout: `${summary}\n`, stderr: '', snapshot: persisted };
 }
 
 const isDirectRun = process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));

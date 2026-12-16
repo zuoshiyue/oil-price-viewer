@@ -20,11 +20,13 @@ import {
   nearestByX,
   parseDateOnly,
   describeFreshness,
-} from './logic.js?v=20261214.1';
-import { renderChart, GRADE_COLORS, GRADE_LABELS, GRADE_DASH } from './chart.js?v=20261214.1';
+  recentAdjustments,
+  describeSourceHealth,
+} from './logic.js?v=20261216.1';
+import { renderChart, GRADE_COLORS, GRADE_LABELS, GRADE_DASH } from './chart.js?v=20261216.1';
 // 浏览器直接复用 CI 数据管道（Pages 上都是静态文件，node 测试同源可 import）
-import { buildSnapshot } from '../scripts/lib/transform.mjs?v=20261214.1';
-import { fetchOilTable, fetchNearTime, fetchCrudeSpot } from '../scripts/lib/upstream.mjs?v=20261214.1';
+import { buildSnapshot } from '../scripts/lib/transform.mjs?v=20261216.1';
+import { fetchOilTable, fetchNearTime, fetchCrudeSpot } from '../scripts/lib/upstream.mjs?v=20261216.1';
 import {
   defaultState,
   parseHashState,
@@ -33,7 +35,7 @@ import {
   selectRegionRows,
   TABLE_GRADES,
   ALL_GRADES,
-} from './view-state.js?v=20261214.1';
+} from './view-state.js?v=20261216.1';
 
 const SNAPSHOT_URL = './data/oil-prices.json';
 const IP_GEO = 'https://ipinfo.io/json';
@@ -153,7 +155,7 @@ export function deriveView(snapshot, state, now = new Date()) {
     messages.push(`本区间无调价，当前价自 ${since} 起未变`);
   }
 
-  const stale = isStale(snapshot.meta?.generatedAt, now, STALE_HOURS);
+  const stale = isStale(snapshot.meta?.checkedAt ?? snapshot.meta?.generatedAt, now, STALE_HOURS);
   const metaText = `数据更新于 ${formatStamp(snapshot.meta?.generatedAt)}`;
 
   return {
@@ -185,6 +187,7 @@ export function applyLiveUpdate(existing, rows, generatedAt = new Date().toISOSt
     crudeDaily: existing?.crudeDaily?.brent ?? [],
     existing,
     generatedAt,
+    sourceStatus: existing?.meta?.sourceStatus ?? null,
   });
 }
 
@@ -216,11 +219,12 @@ export function buildTooltipRows(paths, date, overlay = null) {
     const index = lastIndexAtOrBefore(overlay, date);
     if (index >= 0) {
       const hit = overlay[index];
+      const prev = index > 0 ? overlay[index - 1] : null;
       rows.push({
         id: 'brent',
         label: 'Brent 原油（美元/桶）',
         value: hit.value,
-        change: null,
+        change: prev ? Math.round((hit.value - prev.value) * 100) / 100 : null,
         date: hit.date,
         carried: hit.date !== date,
       });
@@ -292,6 +296,7 @@ function deltaMarkup(value) {
 function bootstrap() {
   const dom = {
     metaBar: document.querySelector('#meta-bar'),
+    copyLinkBtn: document.querySelector('#copy-link-btn'),
     refreshBtn: document.querySelector('#refresh-btn'),
     themeToggle: document.querySelector('#theme-toggle'),
     regionSelect: document.querySelector('#region-select'),
@@ -314,6 +319,8 @@ function bootstrap() {
     regionTbody: document.querySelector('#region-tbody'),
     regionSearch: document.querySelector('#region-search'),
     regionTableNote: document.querySelector('#region-table-note'),
+    adjustTbody: document.querySelector('#adjust-tbody'),
+    adjustNote: document.querySelector('#adjust-note'),
   };
   if (!dom.chart || !dom.priceCards) return;
 
@@ -562,10 +569,14 @@ function bootstrap() {
       const meta = dom.nextWindow.querySelector('#next-window-meta');
       if (value && meta) {
         if (next) {
-          const gasDirection = (next.gasolineChange ?? 0) < 0 ? '下调' : '上调';
-          const dieselDirection = (next.dieselChange ?? 0) < 0 ? '下调' : '上调';
           value.textContent = next.date ?? '—';
-          meta.textContent = `汽油${gasDirection} ${Math.abs(next.gasolineChange ?? 0)} 元/吨 · 柴油${dieselDirection} ${Math.abs(next.dieselChange ?? 0)} 元/吨`;
+          const parts = [];
+          const gas = next.gasolineChange;
+          const diesel = next.dieselChange;
+          if (Number.isFinite(gas)) parts.push(`汽油${gas < 0 ? '下调' : gas > 0 ? '上调' : '持平'} ${Math.abs(gas)} 元/吨`);
+          if (Number.isFinite(diesel)) parts.push(`柴油${diesel < 0 ? '下调' : diesel > 0 ? '上调' : '持平'} ${Math.abs(diesel)} 元/吨`);
+          // 上游在调价临近前只给窗口日期、幅度为 null —— 不要编成「上调 0 元/吨」
+          meta.textContent = parts.length ? parts.join(' · ') : '预计调整幅度待公布';
         } else {
           value.textContent = '—';
           meta.textContent = '暂无下次调价窗口信息';
@@ -589,6 +600,34 @@ function bootstrap() {
     }
   }
 
+  /* ---------- 最近调价记录 ---------- */
+
+  function renderAdjustments(view) {
+    if (!dom.adjustTbody || !snapshot) return;
+    const region = state.regionKey === 'national' ? snapshot.national : snapshot.regions?.[state.regionKey];
+    const rows = recentAdjustments(snapshot.dates ?? [], region, 8);
+    if (!rows.length) {
+      dom.adjustTbody.innerHTML = '<tr><td colspan="5" class="region-table__na">暂无调价记录</td></tr>';
+      if (dom.adjustNote) dom.adjustNote.textContent = `${view.regionName} · 数据区间内未发生调价`;
+      return;
+    }
+    dom.adjustTbody.innerHTML = rows
+      .map((row) => {
+        const cells = ['p92', 'p95', 'p98', 'p0']
+          .map((grade) => {
+            const change = row.changes[grade];
+            if (!Number.isFinite(change)) return '<td><span class="region-table__na">—</span></td>';
+            return `<td><span class="delta delta--${deltaClass(change)}">${formatDelta(change)}</span></td>`;
+          })
+          .join('');
+        return `<tr><th scope="row"><span class="region-table__name">${escapeHtml(row.date)}</span></th>${cells}</tr>`;
+      })
+      .join('');
+    if (dom.adjustNote) {
+      dom.adjustNote.textContent = `${view.regionName} · 最近 ${rows.length} 次真实调价，最近一次 ${rows[0].date}`;
+    }
+  }
+
   /* ---------- 渲染总入口 ---------- */
 
   function render() {
@@ -601,6 +640,7 @@ function bootstrap() {
     renderChartFor(view);
     renderTable(view);
     renderExtras(view, { nextWindow: null, crude: null });
+    renderAdjustments(view);
 
     applyMeta(view);
     document.title = `${view.regionName}油价 · ${view.grades.map((g) => GRADE_LABELS[g] ?? g).join('/')} · 油价看板`;
@@ -612,10 +652,13 @@ function bootstrap() {
   function applyMeta(view) {
     const freshness = describeFreshness({
       snapshotAt: snapshot?.meta?.generatedAt,
+      checkedAt: snapshot?.meta?.checkedAt ?? null,
       liveAt: liveCrudeAt,
       now: Date.now(),
     });
-    const text = liveMode ? freshness.text + ' · 已实时更新' : freshness.text;
+    const health = describeSourceHealth(snapshot?.meta?.sourceStatus);
+    let text = liveMode ? freshness.text + ' · 已实时更新' : freshness.text;
+    if (health) text += ` · 数据源降级：${health}`;
     // 有实时数据时用新鲜度状态（live / stale），否则退回快照是否过期
     const stateName = liveCrudeAt ? freshness.state : (view?.stale ? 'stale' : null);
     setMeta(text, stateName);
@@ -965,6 +1008,15 @@ function bootstrap() {
   });
 
   dom.locateBtn?.addEventListener('click', locateRegion);
+
+  dom.copyLinkBtn?.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      announce('已复制当前视图链接');
+    } catch {
+      announce('复制失败，请手动复制地址栏链接');
+    }
+  });
 
   dom.refreshBtn?.addEventListener('click', () => {
     announce('正在刷新…');
