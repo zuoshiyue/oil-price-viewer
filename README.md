@@ -1,22 +1,24 @@
-# 油价看板
+# 油价看板 · Oil Price Viewer
 
-一个托管在 GitHub Pages 的静态油价查看器：全国 31 省 92 / 95 / 98 / 0 号汽油的**当前挂牌价**、**调价窗口阶梯走势**与**各省横向对比**，可按省份、标号、时间区间筛选，移动端友好。
+> 发改委 92/95/98/0 号挂牌价看板：31 省对比、Brent 原油走势叠加，数据每 15 分钟自动刷新。纯静态站点，零依赖、零构建。
 
-**线上地址**：<https://zuoshiyue.github.io/oil-price-viewer/>
+🔗 在线站点：<https://zuoshiyue.github.io/oil-price-viewer/> · 源码：<https://github.com/zuoshiyue/oil-price-viewer>
 
-## 功能
+## ✨ 核心能力
 
-- **当前油价**：四个标号的大数字卡片 + 最近一次调价幅度（涨红跌绿，带 ↑/↓）+ 最近调价日；「定位我的省份」按钮**显式点击后**才请求 ipinfo，不会自动发第三方请求
-- **走势**：**阶梯线（step-after）**——价格在调价日跳变、期间保持不变，直线插值会画出不存在的中间价，所以不画；圆点标出各调价窗口的实际挂牌价
-- **区间统计条**：区间涨跌（含涨跌幅）、最高价与日期、最低价与日期
-- **交互式图例**：点击图例即增删标号，与标号 chips、曲线双向同步；Brent 叠加也可单独开关
-- **叠加 Brent 国际原油日线**（右轴，美元/桶）——与油价单位不同，只看走势关系；右轴有独立刻度与单位标注
-- **各省对比表**：31 省 + 全国参考均价同表，可按任一标号或「较全国」差额排序、可搜索、**点任意行即可把上方图表切到该省**，当前省高亮
-- **图表键盘可用**：图表容器聚焦后用 ←/→ 逐窗口读数，Home / End 跳到首尾，Esc 关闭浮层
-- **URL 可分享**：省份、标号、区间、叠加开关、搜索词与排序全部写进 hash，刷新与分享都能还原
-- **深浅色主题**：跟随系统，可手动切换并记忆；两种主题共用同一套标号身份色
+- 31 省挂牌价对比 + Brent 原油走势叠加，按「先看结论 → 再看走势 → 最后查明细」排列
+- 图表自绘 SVG、键盘可用；省份 / 标号 / 区间 / 叠加 / 搜索 / 排序全部写进 URL hash，可分享还原
+- 常驻调度每 15 分钟抓取 → 校验 → 合并历史 → 提交快照 → 自动部署，快照累积不丢
+- 首屏只读同源快照（约 60 KB），不白屏；过期或手动刷新才直连上游补齐
+- 深浅双主题，所有文本/非文本配对满足 WCAG 对比度
 
-## 数据源与口径
+## 🧩 页面与交互
+
+- **图表**：时间区间切换，←/→ 逐窗口读数，Home / End 跳首尾，Esc 关闭浮层
+- **省份对比表**：点任意行即可把上方图表切到该省，当前省高亮；可按任一标号或「较全国」差额排序、可搜索
+- **深浅主题**：跟随系统，可手动切换并记忆；两套主题共用同一套标号身份色
+
+## 🔧 数据源与口径
 
 | 项 | 说明 |
 | --- | --- |
@@ -26,27 +28,33 @@
 | 全国参考均价 | 31 省算术平均，某省某标号无值时不参与该标号均价；与实际零售价可能有差异 |
 | 每吨幅度 | 只显示上游给出的元/吨，不做元/升折算（折算需要密度假设） |
 | 89 号汽油 | 仅部分省份有（乙醇汽油区），无值省份显示 `—` |
-| 不调价窗口 | 发改委"不作调整"的窗口数据源也写一行且涨跌为 0；"最近调价"一律取**最近一次价格实际变化**的窗口 |
+| 不调价窗口 | 数据源也写一行且涨跌为 0；「最近调价」一律取最近一次价格实际变化的窗口 |
+| 定位省份 | 「定位我的省份」按钮**显式点击后**才请求 ipinfo，不自动发第三方请求 |
+| 走势画法 | **阶梯线（step-after）**——价格在调价日跳变、期间保持不变，直线插值会画出不存在的中间价，所以不画 |
 
-## 数据更新机制
+## 🔄 数据更新机制
 
 - **常驻调度每 15 分钟**抓一次上游 → 校验 → 合并历史 → 提交 `data/oil-prices.json` → 自动部署 Pages
-  - `.github/workflows/keepalive.yml` 维持这条节奏：它在运行期间用 `workflow_dispatch` 接力唤醒自己，单次最长 5.5 小时、连续维持 20 小时
-  - `schedule`（cron `7 */5 * * *`）只负责把链路重新点着 —— GitHub 的定时调度器对这个账号实测只有约 1.7 次/天（间隔 10~19.5 小时），靠它顶不住 15 分钟节奏
-  - 目标工作流还在排队或执行时跳过当拍，避免运行堆积
-- 快照在仓库里**累积合并**：上游只滚动保留最近约一年的窗口，历史窗口在仓库里不丢
+  - `.github/workflows/keepalive.yml` 维持节奏：运行期间用 `workflow_dispatch` 接力唤醒自己，单次最长 5.5 小时、连续维持 20 小时
+  - `schedule`（cron `7 */5 * * *`）只负责把链路重新点着 —— GitHub 定时调度器对这个账号实测约 1.7 次/天，靠它顶不住 15 分钟节奏
+  - 目标工作流还在排队或执行时跳过当拍，避免堆积
+- 快照在仓库里**累积合并**：上游只滚动保留约一年窗口，历史窗口在仓库里不丢
 - **失败保护**：上游回退、窗口数异常、数组长度不齐 → 不写文件、保留旧快照、Action 失败便于告警
-- 浏览器首屏只读**同源快照**（约 60 KB）；仅当快照超过 6 小时或点击「刷新」时才直连上游做实时补齐，失败则保留快照并提示——**不会白屏**
+- 浏览器首屏只读同源快照；仅当快照超过 6 小时或点击「刷新」时才直连上游补齐，失败保留快照并提示
 
-## 技术约束
+## 🏗 项目结构
 
-- **零运行时依赖、零构建步骤、无 CDN、无图表库**：纯静态 HTML / CSS / JS，图表是自绘 SVG
-- 所有 `import` 带 `?v=` 版本参数，发版统一递增
-- 前端逻辑拆成 `logic.js`（纯函数）/ `chart.js`（画图）/ `view-state.js`（URL 与表格状态）/ `app.js`（装配），node 与浏览器共用同一份实现
-- 交互控件都是原生 `<select>` / `<button>` / `<input>`，可键盘操作、焦点环可见
-- 深浅两套主题的所有文本/非文本配对满足 WCAG 对比度，由 `tools/check-contrast.mjs` 校验（同时校验 token 与样式表不漂移）
+```
+.github/workflows/   ci.yml（测试）+ deploy.yml（抓取/提交/部署）+ keepalive.yml（常驻调度）
+scripts/             抓取 CLI 与纯函数库（含单测）
+assets/              logic.js / chart.js / view-state.js / app.js / styles.css（含单测）
+data/                快照产物（入库，累积历史）
+test/                快照数据契约测试
+tools/               对比度与 token 一致性校验
+docs/superpowers/    设计文档与实施计划
+```
 
-## 本地开发
+## 🚀 快速开始
 
 ```bash
 npm test                                # 全部单元与契约测试（零依赖，node --test）
@@ -55,34 +63,21 @@ python3 -m http.server 8899 --directory .   # 本地预览 http://localhost:8899
 node scripts/fetch-oil-prices.mjs       # 手动抓一次数据（--dry-run 只看不写）
 ```
 
-## 部署
+## 📦 部署
 
-首次部署（已完成）：
+仓库 Settings → Pages → Source 选 GitHub Actions。之后由 `.github/workflows/deploy.yml` 全自动：定时抓数据 → 有变化就提交 → 部署 Pages。
+
+公开仓库 60 天无活动会静默停用定时任务，`keepalive.yml` 的自接力链路能兜住；若整条链路也没了，手动触发：
 
 ```bash
-gh repo create oil-price-viewer --public --source=. --remote=origin --push
-gh api -X POST repos/zuoshiyue/oil-price-viewer/pages -f source[branch]=main -f source[path]=/
+gh workflow run keepalive.yml --repo zuoshiyue/oil-price-viewer
 ```
 
-之后由 `.github/workflows/deploy.yml` 全自动：定时抓数据 → 有变化就提交 → 部署 Pages。
+## 🛠 技术约束
 
-## 维护须知
-
-- **CN 访问**：`*.github.io` 在国内访问可能偏慢，属 GitHub Pages 固有限制
-- **schedule 停摆**：公开仓库 60 天无活动会静默停用定时任务；`keepalive.yml` 的自接力链路同样能兜住这类停摆。若整条链路也没了，手动触发一下即可：
-  ```bash
-  gh workflow run keepalive.yml --repo zuoshiyue/oil-price-viewer
-  ```
-- 仓库无任何密钥；抓取脚本只用 Node 20 内置模块，零第三方依赖
-
-## 目录结构
-
-```
-.github/workflows/   ci.yml（测试）+ deploy.yml（抓取/提交/部署）+ keepalive.yml（常驻调度，每 15 分钟触发 deploy.yml）
-scripts/             抓取 CLI 与纯函数库（含单测）
-assets/              前端：logic.js / chart.js / view-state.js / app.js / styles.css（含单测）
-data/                快照产物（入库，累积历史）
-test/                快照数据契约测试
-tools/               对比度与 token 一致性校验
-docs/superpowers/    设计文档与实施计划
-```
+- **零运行时依赖、零构建步骤、无 CDN、无图表库**：纯静态 HTML / CSS / JS，图表自绘 SVG
+- 所有 `import` 带 `?v=` 版本参数，发版统一递增
+- 前端逻辑拆成 `logic.js`（纯函数）/ `chart.js`（画图）/ `view-state.js`（URL 与表格状态）/ `app.js`（装配），node 与浏览器共用同一份实现
+- 交互控件都是原生 `<select>` / `<button>` / `<input>`，可键盘操作、焦点环可见
+- 仓库无任何密钥；抓取脚本只用 Node 20 内置模块
+- CN 访问 `*.github.io` 在国内可能偏慢，属 GitHub Pages 固有限制
